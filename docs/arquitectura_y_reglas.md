@@ -1127,7 +1127,10 @@ normales del sistema.
 Un reclamo que permanece durante el período definido en estado Pendiente
 debe poder identificarse como demorado.
 
-Actualmente Sprint 4 define una demora a partir de 5 días.
+Actualmente Sprint 4 define una demora a partir de 5 días: un reclamo está
+demorado cuando lleva **5 días o más** en estado Pendiente (medido desde
+`fecha_ultimo_cambio_estado` o, si no existe, `fecha_creacion`). La regla no
+se aplica a ningún otro estado.
 
 `Demorado` NO constituye un estado adicional.
 
@@ -1915,3 +1918,5 @@ La arquitectura se apoya en Next.js (App Router), con separación de roles sin u
 | 2026-10-07 | Zonas Horarias (Timezones) en Reportes | Manejo de cortes diarios usando estricta correlación con `America/Argentina/Buenos_Aires` (`-03:00`). Las agrupaciones por fecha en SQL deben interpretar los rangos locales del usuario. |
 | 2026-10-07 | Período predeterminado de Informes | "Este mes" como selector por default. |
 | 2026-10-07 | Seguridad Institucional Absoluta | Mandato de arquitectura: Todo query de bandeja o informe institucional extrae invariablemente el Tenant (`id_institucion`) desde `req.user.id_institucion` del Token JWT, ignorando los inyectados en la ruta o body. |
+| 2026-12-02 | Regla de demora unificada: 5 días o más, solo en Pendiente | Corrección de la entrega del Sprint 5: los documentos de Sprint 4 ("5 días o más") y Sprint 5 ("más de cinco días") no coincidían. Se adopta la redacción de Sprint 4, que es la implementada en código. |
+| 2026-12-02 | Rango de fechas inválido en bandeja e informes | Corrección de la entrega del Sprint 5: si "Desde" es posterior a "Hasta", el frontend no consulta y lo informa junto a los campos; el backend responde `400` como segunda barrera. |

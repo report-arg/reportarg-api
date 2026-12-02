@@ -60,6 +60,14 @@ La demo debería mostrar un recorrido real: ingreso como institución, consulta 
 
 **Comportamiento UI:** los filtros se reflejan en la URL; la URL conserva/permite compartir el estado de búsqueda; al cambiar un filtro se vuelve a la primera página; el buscador aplica debounce de 300 ms; se muestran criterios activos y acción para limpiar; se diferencian los estados vacíos.
 
+**Criterios de aceptación — rango de fechas inválido:**
+
+1. Dado que la institución selecciona en "Creado desde" una fecha posterior a la de "Creado hasta", cuando se aplica el filtro, entonces el sistema no consulta reclamos, marca ambos campos como inválidos y muestra el mensaje *"La fecha «Desde» no puede ser posterior a la fecha «Hasta»"*, con la acción "Limpiar fechas".
+2. Dado que el rango es inválido, cuando la bandeja se muestra, entonces no se presenta como "Sin resultados" ni como lista vacía: se indica que el rango debe corregirse.
+3. Dado que la institución corrige el rango (o limpia las fechas), cuando el rango vuelve a ser válido, entonces la bandeja se consulta nuevamente y muestra los resultados.
+4. Dado que se recibe un rango invertido por URL o por una llamada directa a la API, cuando el backend valida los parámetros, entonces responde `400` con el mensaje *"fechaDesde no puede ser posterior a fechaHasta"* y no ejecuta la consulta.
+5. Dado que "Desde" y "Hasta" son la misma fecha, cuando se aplica el filtro, entonces el rango es válido e incluye el día completo.
+
 ### INF-01 — Informes de gestión institucional
 
 **Objetivo:** ofrecer una visión analítica de los reclamos recibidos por la institución durante un período.
@@ -71,6 +79,13 @@ La demo debería mostrar un recorrido real: ingreso como institución, consulta 
 **Visualizaciones:** distribución por estado; distribución por categoría; evolución diaria de reclamos recibidos; hasta cinco reclamos de mayor impacto según cantidad de afectados.
 
 El informe permite observar distribución del trabajo, demanda por categoría y evolución. No reemplaza la bandeja operativa.
+
+**Criterios de aceptación — período personalizado inválido:**
+
+1. Dado que la institución elige "Personalizado" y una fecha "Desde" posterior a "Hasta", cuando intenta generar el informe, entonces el sistema no calcula indicadores, marca ambos campos como inválidos y muestra el mensaje *"La fecha «Desde» no puede ser posterior a la fecha «Hasta»"*.
+2. Dado que el período es inválido, cuando se muestra la pantalla, entonces no se presentan KPIs en cero ni gráficos vacíos que puedan interpretarse como "sin reclamos", ni se habilita la exportación PDF.
+3. Dado que falta completar "Desde" o "Hasta", cuando el período es personalizado, entonces el informe no se genera hasta completar ambas fechas.
+4. Dado que el backend recibe un período personalizado invertido o con fechas mal formadas, cuando lo valida, entonces responde `400` con el mensaje *"El período personalizado debe incluir fechas válidas y ordenadas."*.
 
 ### INF-02 — Drill-down y exportación
 
@@ -140,7 +155,13 @@ Las fechas se interpretan en `America/Argentina/Buenos_Aires` (UTC-3). Para incl
 
 ### 4.7 Reclamo demorado
 
-Se mantiene la regla compartida con la bandeja: un reclamo está demorado cuando está en estado `Pendiente` y supera cinco días sin cambio de estado. Para medirlo se usa `fecha_ultimo_cambio_estado`; si no existe, `fecha_creacion`. No es simplemente cualquier reclamo antiguo: depende del estado y del tiempo desde el último cambio (o creación).
+Se mantiene la misma regla definida en el Sprint 4 (HU de seguimiento de tiempos): un reclamo está demorado cuando está en estado `Pendiente` y lleva **5 días o más** sin cambio de estado. Para medirlo se usa `fecha_ultimo_cambio_estado`; si no existe, `fecha_creacion`. No es simplemente cualquier reclamo antiguo: depende del estado y del tiempo desde el último cambio (o creación).
+
+- Un reclamo con exactamente 5 días en `Pendiente` **sí** está demorado.
+- Un reclamo con menos de 5 días en `Pendiente` no está demorado.
+- La regla se aplica **únicamente** al estado `Pendiente`. Los reclamos `En revisión`, `En proceso`, `Resuelto` o `Cancelado` nunca se marcan como demorados, aunque sean antiguos.
+
+La implementación usa el mismo umbral en la bandeja (`reclamoTrackingService.js`: `tiempo >= 5 días`), en el filtro "Solo demorados" (`reclamoModel.js`) y en el KPI del informe.
 
 ### 4.8 Cohorte de los informes
 
@@ -156,7 +177,7 @@ Todos los indicadores se calculan sobre una misma cohorte: los reclamos asignado
 - **Resueltos:** cantidad cuyo estado actual es `Resuelto`.
 - **Porcentaje de resolución:** `(Resueltos / ReclamosNoCancelados) * 100`. El denominador excluye cancelados; si no hay computables, el resultado es `null` y se evita dividir por cero.
 - **Tiempo promedio:** promedio de `fecha_resolucion - fecha_creacion`, en días, para reclamos de la cohorte cuyo estado actual continúa siendo `Resuelto` y tienen fecha válida.
-- **Demorados:** reclamos de la cohorte que cumplen la regla de cinco días en estado `Pendiente`.
+- **Demorados:** reclamos de la cohorte que están en estado `Pendiente` desde hace 5 días o más (regla de la sección 4.7).
 - **Por estado:** conteo de la cohorte agrupado por estado actual.
 - **Por categoría:** conteo agrupado por categoría, incluyendo ID y nombre para habilitar drill-down.
 - **Evolución diaria:** cantidad agrupada por día de creación.
@@ -226,7 +247,7 @@ Incluye selector de período, rango exacto, cinco KPIs, gráficos, ranking, dril
 2. Unificar filtros y paginación entre bandeja y drill-down.
 3. Usar una cohorte común definida por fecha de creación.
 4. Calcular indicadores según el estado actual de esa cohorte.
-5. Mantener la regla de demora existente de cinco días en Pendiente.
+5. Mantener la regla de demora del Sprint 4: 5 días o más en estado Pendiente (no aplica a otros estados).
 6. Respetar zona horaria argentina.
 7. Proteger datos por institución en backend, usando el JWT como fuente del identificador.
 8. Generar PDF en frontend.
@@ -264,7 +285,9 @@ El resultado permite a la institución gestionar reclamos individuales y compren
 - Estados vacíos diferenciados.
 - Períodos e indicadores coherentes.
 - Rango personalizado que incluya el último día completo.
-- Regla de demorados consistente entre bandeja e informe.
+- Rango inválido (Desde posterior a Hasta) en bandeja e informe: mensaje claro, sin consulta y sin confundirse con "sin resultados".
+- Regla de demorados consistente entre bandeja e informe (5 días o más, solo `Pendiente`).
+- Prototipo y capturas: ningún reclamo en estado distinto de `Pendiente` marcado como demorado.
 - Drill-down con filtros esperados.
 - Ranking que abra el reclamo correcto.
 - Vista previa y PDF descargado legibles.
