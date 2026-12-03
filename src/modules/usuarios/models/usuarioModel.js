@@ -11,7 +11,10 @@ const UserModel = {
       SELECT COALESCE(CONCAT(c.nombre, ' ', c.apellido), i.nombre) AS nombre,
              COALESCE(c.foto_perfil, i.foto_perfil) AS foto,
              i.id_institucion,
-             i.verificada AS institucion_verificada
+             i.verificada AS institucion_verificada,
+             i.status AS institucion_status,
+             i.motivo_rechazo,
+             i.fecha_rechazo
       FROM usuarios u
       LEFT JOIN ciudadanos c ON c.id_usuario = u.id_usuario
       LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
@@ -50,10 +53,14 @@ const UserModel = {
 
 
   // Listar todos con filtros opcionales y paginación
-  async getAll({ busqueda, rol, estado, pagina = 1, limite = 20 } = {}) {
-    let where = 'WHERE 1=1';
+  async getAll({ busqueda, rol, estado, id_ciudad, pagina = 1, limite = 20 } = {}) {
+    let where = 'WHERE COALESCE(u.email_verified, 1) = 1';
     const params = [];
 
+    if (id_ciudad && Number.isSafeInteger(Number(id_ciudad)) && Number(id_ciudad) > 0) {
+      where += ` AND u.id_ciudad = ?`;
+      params.push(Number(id_ciudad));
+    }
     if (busqueda) {
       where += ` AND (u.email LIKE ? OR c.nombre LIKE ? OR c.apellido LIKE ? OR i.nombre LIKE ?)`;
       params.push(`%${busqueda}%`, `%${busqueda}%`, `%${busqueda}%`, `%${busqueda}%`);
@@ -90,8 +97,14 @@ const UserModel = {
           i.nombre
         ) AS nombre,
         COALESCE(c.foto_perfil, i.foto_perfil) AS foto,
+        COALESCE(ciud.nombre, c.ciudad, i.ciudad) AS ciudad_nombre,
+        COALESCE(ciud.provincia, c.provincia, i.provincia) AS provincia_nombre,
         ciud.nombre AS ciudad_activa,
-        ciud.provincia AS provincia_activa
+        ciud.provincia AS provincia_activa,
+        COALESCE(c.ciudad, i.ciudad) AS ciudad_declarada,
+        COALESCE(c.provincia, i.provincia) AS provincia_declarada,
+        (SELECT COUNT(*) FROM reclamos r WHERE r.id_usuario = u.id_usuario) AS reclamos_total,
+        (SELECT COUNT(*) FROM reclamos r WHERE r.id_usuario = u.id_usuario) AS reportes
       FROM usuarios u
       LEFT JOIN ciudadanos c ON c.id_usuario = u.id_usuario
       LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
@@ -129,26 +142,34 @@ const UserModel = {
         u.fecha_creacion,
         COALESCE(
           CONCAT(c.nombre, ' ', c.apellido),
-          i.nombre
+          inst.nombre
         ) AS nombre,
         c.nombre AS nombre_ciudadano,
         c.apellido,
-        COALESCE(c.provincia, i.provincia) AS provincia,
-        COALESCE(c.ciudad, i.ciudad) AS ciudad,
-        COALESCE(c.zona, i.zona) AS zona,
+        COALESCE(c.provincia, inst.provincia) AS provincia,
+        COALESCE(c.ciudad, inst.ciudad) AS ciudad,
+        COALESCE(c.zona, inst.zona) AS zona,
         c.provincia AS provincia_declarada,
         c.ciudad AS ciudad_declarada,
         CASE WHEN ciud.activa = 1 THEN ciud.nombre ELSE NULL END AS ciudad_activa,
         CASE WHEN ciud.activa = 1 THEN ciud.provincia ELSE NULL END AS provincia_activa,
         COALESCE(ciud.activa, 0) AS residencia_activa,
-        i.telefono,
-        i.direccion,
-        i.tipo,
-        COALESCE(c.foto_perfil, i.foto_perfil) AS foto,
+        inst.id_institucion,
+        inst.verificada AS institucion_verificada,
+        inst.status AS institucion_status,
+        inst.motivo_rechazo,
+        inst.fecha_rechazo,
+        inst.cuit,
+        inst.nombre_contacto,
+        inst.es_principal,
+        inst.telefono,
+        inst.direccion,
+        inst.tipo,
+        COALESCE(c.foto_perfil, inst.foto_perfil) AS foto,
         (SELECT COUNT(*) FROM reclamos r WHERE r.id_usuario = u.id_usuario) AS reportes
       FROM usuarios u
       LEFT JOIN ciudadanos c ON c.id_usuario = u.id_usuario
-      LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
+      LEFT JOIN instituciones inst ON inst.id_usuario = u.id_usuario
       LEFT JOIN ciudades ciud ON ciud.id_ciudad = u.id_ciudad
       WHERE u.id_usuario = ?
     `, [id]);
@@ -196,7 +217,7 @@ const UserModel = {
   },
 
   // Crear usuario con perfil de forma atómica y transaccional
-  async createWithProfile({ email, password, rol, estado = 'activo', id_ciudad = null, nombre, foto }) {
+  async createWithProfile({ email, password, rol, estado = 'activo', id_ciudad = null, nombre, foto, ciudad = null, provincia = null, zona = null }) {
     const bcrypt = require('bcryptjs');
     const hash = await bcrypt.hash(password, 10);
     const connection = await db.getConnection();
@@ -214,10 +235,21 @@ const UserModel = {
         const partes = (nombre || "").trim().split(" ");
         const nombreCiudadano   = partes[0] || (rol.toLowerCase() === 'admin' ? "Administrador" : "");
         const apellidoCiudadano = partes.slice(1).join(" ") || "";
+
+        let ciudadNombre = ciudad || null;
+        let provinciaNombre = provincia || null;
+        if (id_ciudad && (!ciudadNombre || !provinciaNombre)) {
+          const [cRows] = await connection.query(`SELECT nombre, provincia FROM ciudades WHERE id_ciudad = ?`, [id_ciudad]);
+          if (cRows && cRows[0]) {
+            ciudadNombre = ciudadNombre || cRows[0].nombre;
+            provinciaNombre = provinciaNombre || cRows[0].provincia;
+          }
+        }
+
         await connection.query(`
-          INSERT INTO ciudadanos (id_usuario, nombre, apellido, foto_perfil)
-          VALUES (?, ?, ?, ?)
-        `, [newUserId, nombreCiudadano, apellidoCiudadano, foto || null]);
+          INSERT INTO ciudadanos (id_usuario, nombre, apellido, ciudad, provincia, zona, foto_perfil)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `, [newUserId, nombreCiudadano, apellidoCiudadano, ciudadNombre, provinciaNombre, zona || null, foto || null]);
       }
 
       await connection.commit();

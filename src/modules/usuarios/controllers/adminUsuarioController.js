@@ -39,8 +39,15 @@ const userController = {
 
   async listar(req, res, next) {
     try {
-      const { busqueda, rol, estado, pagina = 1, limite = 20 } = req.query;
-      const result = await UserModel.getAll({ busqueda, rol, estado, pagina, limite });
+      const { busqueda, rol, estado, id_ciudad, pagina = 1, limite = 20 } = req.query;
+      const result = await UserModel.getAll({
+        busqueda,
+        rol,
+        estado,
+        id_ciudad: id_ciudad ? parseInt(id_ciudad, 10) : null,
+        pagina,
+        limite,
+      });
       res.json({
         ok: true,
         data: result.rows,
@@ -66,7 +73,7 @@ const userController = {
 
   async crear(req, res, next) {
     try {
-      const { email, password, rol, estado, nombre, foto } = req.body;
+      const { email, password, rol, estado, nombre, foto, id_ciudad, ciudad, provincia, zona } = req.body;
 
       // Validaciones básicas
       if (!email || !password) {
@@ -99,15 +106,32 @@ const userController = {
         return res.status(409).json({ ok: false, mensaje: 'El email ya está registrado' });
       }
 
+      const ciudadId = id_ciudad ? parseInt(id_ciudad, 10) : null;
+
       // Crear usuario y perfil de forma atómica y transaccional
       const id = await UserModel.createWithProfile({
         email,
         password,
         rol: rolNormalizado,
         estado: estado || 'activo',
+        id_ciudad: ciudadId,
         nombre,
         foto,
+        ciudad: ciudad || null,
+        provincia: provincia || null,
+        zona: zona || null,
       });
+
+      try {
+        const AuditoriaModel = require('../../admin/auditoriaModel');
+        await AuditoriaModel.registrar({
+          idActor: req.user?.id || null,
+          entidadTipo: 'usuario',
+          entidadId: Number(id),
+          accion: 'CREAR_USUARIO',
+          datosNuevos: { email, rol: rolNormalizado, estado: estado || 'activo', id_ciudad: ciudadId },
+        });
+      } catch (_) {}
 
       // Enviar email de bienvenida si está disponible el servicio
       try {
@@ -236,6 +260,18 @@ const userController = {
       const filas = await UserModel.updateRol(id, nuevoRol);
       if (filas === 0) return res.status(404).json({ ok: false, mensaje: 'Usuario no encontrado' });
 
+      try {
+        const AuditoriaModel = require('../../admin/auditoriaModel');
+        await AuditoriaModel.registrar({
+          idActor: req.user?.id || null,
+          entidadTipo: 'usuario',
+          entidadId: Number(id),
+          accion: 'CAMBIAR_ROL_USUARIO',
+          datosPrevios: { rol: rolActual },
+          datosNuevos: { rol: nuevoRol },
+        });
+      } catch (_) {}
+
       // Revocar refresh tokens activos al cambiar el rol para impedir renovación con permisos obsoletos
       try {
         const RefreshTokenModel = require('../models/refreshTokenModel');
@@ -252,7 +288,7 @@ const userController = {
   async cambiarEstado(req, res, next) {
     try {
       const { id } = req.params;
-      let { estado, activo } = req.body;
+      let { estado, activo, motivo } = req.body;
 
       if (activo !== undefined && estado === undefined) {
         estado = (activo === true || activo === 1 || activo === '1') ? 'activo' : 'inactivo';
@@ -277,6 +313,19 @@ const userController = {
 
       const filas = await UserModel.setEstado(id, !esInactivo);
       if (filas === 0) return res.status(404).json({ ok: false, mensaje: 'Usuario no encontrado' });
+
+      try {
+        const AuditoriaModel = require('../../admin/auditoriaModel');
+        await AuditoriaModel.registrar({
+          idActor: req.user?.id || null,
+          entidadTipo: 'usuario',
+          entidadId: Number(id),
+          accion: esInactivo ? 'INHABILITAR_USUARIO' : 'REHABILITAR_USUARIO',
+          motivo: motivo ? String(motivo).trim() : null,
+          datosPrevios: { estado: usuarioExistente.estado },
+          datosNuevos: { estado: nuevoEstado },
+        });
+      } catch (_) {}
 
       // Si se inhabilita, revocar refresh tokens
       if (esInactivo) {
