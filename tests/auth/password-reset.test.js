@@ -84,6 +84,19 @@ describe('Recuperación de contraseña', () => {
       expect(emailService.enviarRecuperacionPassword).not.toHaveBeenCalled();
     });
 
+    test('correo sin verificar → 403 EMAIL_NO_VERIFICADO y no envía mail', async () => {
+      db.query.mockResolvedValueOnce([[mockUser({ email_verified: 0 })]]);
+
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: TEST_EMAIL });
+
+      expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe('EMAIL_NO_VERIFICADO');
+      expect(res.body.error).toMatch(/verificar tu correo/i);
+      expect(emailService.enviarRecuperacionPassword).not.toHaveBeenCalled();
+    });
+
     test('usuario válido → 200 y envía mail con token de reset', async () => {
       db.query.mockResolvedValueOnce([[mockUser()]]);
       emailService.enviarRecuperacionPassword.mockResolvedValueOnce();
@@ -128,6 +141,40 @@ describe('Recuperación de contraseña', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.error).toMatch(/requeridos/i);
+    });
+
+    test('contraseña débil (corta / sin mayúscula / sin número) → 400', async () => {
+      const token = signResetToken();
+      const res = await request(app)
+        .post('/api/auth/reset-password')
+        .send({ token, newPassword: 'debil' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/al menos 8 caracteres/i);
+    });
+
+    test('cuenta deshabilitada durante el reset → 403', async () => {
+      const token = signResetToken();
+      db.query.mockResolvedValueOnce([[mockUser({ activo: false })]]);
+
+      const res = await request(app)
+        .post('/api/auth/reset-password')
+        .send({ token, newPassword: 'NuevaClave123' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toMatch(/deshabilitada/i);
+    });
+
+    test('token ya utilizado (fingerprint de password distinto) → 400', async () => {
+      const token = signResetToken({ pwdFp: 'huella-anterior-distinta' });
+      db.query.mockResolvedValueOnce([[mockUser({ password: 'nuevo-hash-bcrypt' })]]);
+
+      const res = await request(app)
+        .post('/api/auth/reset-password')
+        .send({ token, newPassword: 'NuevaClave123' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/ya fue utilizado/i);
     });
 
     test('token inválido → 400', async () => {

@@ -334,12 +334,12 @@ const UserModel = {
     return this.setEstado(id, false);
   },
 
-  // Stats para el dashboard
+  // Stats para el dashboard (excluye borradores de registro con email sin verificar)
   async getStats() {
-    const [[total]]      = await db.query(`SELECT COUNT(*) AS total FROM usuarios`);
-    const [[activos]]    = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE activo = 1`);
-    const [[inactivos]]  = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE activo = 0`);
-    const [[admins]]     = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE tipo_usuario = 'admin'`);
+    const [[total]]      = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1`);
+    const [[activos]]    = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND activo = 1`);
+    const [[inactivos]]  = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND activo = 0`);
+    const [[admins]]     = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND tipo_usuario = 'admin'`);
     return {
       total:      total.total,
       activos:    activos.total,

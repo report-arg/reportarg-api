@@ -117,6 +117,26 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
       expect(res.status).toBe(403);
       expect(res.body.error).toMatch(/verificar tu cuenta/i);
     });
+
+    test('Si el email no está verificado pero la contraseña es incorrecta, devuelve 401 sin filtrar estado', async () => {
+      const hash = await bcrypt.hash('Password123!', 10);
+
+      db.query.mockResolvedValueOnce([[{
+        id_usuario: 10,
+        email: 'user@test.com',
+        password: hash,
+        activo: 1,
+        email_verified: 0,
+        tipo_usuario: 'ciudadano',
+      }]]);
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'user@test.com', password: 'OtraPassword999!' });
+
+      expect(res.status).toBe(401);
+      expect(res.body.error).toMatch(/Credenciales inválidas/i);
+    });
   });
 
   describe('POST /api/auth/social-login (Validación con proveedor externo)', () => {

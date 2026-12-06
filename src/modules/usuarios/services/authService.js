@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const emailService = require('../../../services/emailService');
@@ -11,13 +12,17 @@ const { ROLES, normalizeRole, getCanonicalRole } = require('../../../constants/r
 const { BUSINESS_RULES } = require('../../../constants/businessRules');
 
 const OTP_EXPIRATION_MINUTES = 15;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
 const REFRESH_TOKEN_EXPIRATION_DAYS = 7;
 const RESET_TOKEN_EXPIRATION = '30m';
 const ALLOWED_SOCIAL_PROVIDERS = new Set(['google', 'facebook']);
+const otpFailedAttempts = new Map();
 
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
+const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
 const getOtpExpirationDate = () => new Date(Date.now() + OTP_EXPIRATION_MINUTES * 60 * 1000);
 const resolveUserId = (user) => user.id_usuario || user.id;
+const getPasswordFingerprint = (passwordHash) =>
+  crypto.createHash('sha256').update(String(passwordHash || '')).digest('hex').slice(0, 16);
 
 function throwError(status, message, codigo = undefined) {
   const err = new Error(message);
@@ -165,13 +170,24 @@ const authService = {
   async forgotPassword(email) {
     const user = await this.findUserByEmail(email);
     if (!user) throwError(404, 'No existe una cuenta registrada con ese correo');
-    if (!user.activo) throwError(403, 'La cuenta está deshabilitada');
+    if (!user.activo) throwError(403, 'La cuenta está deshabilitada', 'CUENTA_DESHABILITADA');
+    if (!user.email_verified) {
+      throwError(
+        403,
+        'Debés verificar tu correo electrónico antes de restablecer tu contraseña.',
+        'EMAIL_NO_VERIFICADO'
+      );
+    }
 
     const resetSecret = process.env.JWT_RESET_SECRET || process.env.JWT_SECRET;
     if (!resetSecret) throwError(500, 'Configuración de seguridad incompleta para recuperación de contraseña');
 
     const token = jwt.sign(
-      { email: user.email, purpose: 'password-reset' },
+      {
+        email: user.email,
+        purpose: 'password-reset',
+        pwdFp: getPasswordFingerprint(user.password),
+      },
       resetSecret,
       { expiresIn: RESET_TOKEN_EXPIRATION }
     );
@@ -198,6 +214,19 @@ const authService = {
 
     const user = await this.findUserByEmail(payload.email);
     if (!user) throwError(404, 'Usuario no encontrado');
+    if (!user.activo) throwError(403, 'La cuenta está deshabilitada', 'CUENTA_DESHABILITADA');
+    if (!user.email_verified) {
+      throwError(
+        403,
+        'Debés verificar tu correo electrónico antes de restablecer tu contraseña.',
+        'EMAIL_NO_VERIFICADO'
+      );
+    }
+
+    // Invalida el enlace automáticamente tras un cambio exitoso de contraseña (token de un solo uso)
+    if (payload.pwdFp && payload.pwdFp !== getPasswordFingerprint(user.password)) {
+      throwError(400, 'Este enlace de recuperación ya fue utilizado o expiró');
+    }
 
     const userId = resolveUserId(user);
     const hashedPassword = await bcrypt.hash(newPassword, 10);
@@ -220,9 +249,9 @@ const authService = {
     const emailClean = String(email || '').trim();
     const provinciaClean = String(provincia || '').trim();
     const ciudadClean = String(ciudad || '').trim();
-    const zonaClean = String(zona || '').trim();
+    const zonaClean = zona ? String(zona).trim() || null : null;
 
-    if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean || !zonaClean) {
+    if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean) {
       throwError(400, 'Todos los datos obligatorios de registro y residencia son requeridos');
     }
 
@@ -282,8 +311,9 @@ const authService = {
         zona: zonaClean
       });
 
-      await connection.commit();
+      // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
       await emailService.enviarCodigoVerificacion(emailClean, otp);
+      await connection.commit();
 
       return {
         id_usuario: userId,
@@ -324,7 +354,6 @@ const authService = {
       const ciudadRes = await cityService.findOrCreateCity(ciudad, provincia, connection);
 
       if (!ciudadRes || !ciudadRes.id_ciudad) {
-        await connection.rollback();
         throwError(
           400,
           'La ciudad o localidad indicada no pertenece al padrón oficial para la provincia seleccionada.',
@@ -332,6 +361,8 @@ const authService = {
         );
       }
 
+      const emailClean = String(email || '').trim();
+      const zonaClean = zona ? String(zona).trim() || null : null;
       const idCiudadAsignada = ciudadRes.id_ciudad;
 
       let userId;
@@ -348,7 +379,7 @@ const authService = {
         await connection.query('DELETE FROM instituciones WHERE id_usuario = ?', [userId]);
       } else {
         userId = await UserModel.createAuthUser(connection, {
-          email,
+          email: emailClean,
           password: hashedPassword,
           email_verified: false,
           verification_code: otp,
@@ -366,17 +397,30 @@ const authService = {
         tipo: institutionType,
         cuit: cuit ? String(cuit).trim() : null,
         nombre_contacto: contactName ? String(contactName).trim() : null,
-        telefono: phone,
+        telefono: phone ? String(phone).trim() : null,
         provincia,
         ciudad,
-        zona,
+        zona: zonaClean,
         direccion: address,
         status: 'pending',
         id_ciudad: idCiudadAsignada
       });
 
+      // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
+      await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
-      await emailService.enviarCodigoVerificacion(email, otp);
+
+      return {
+        id_usuario: userId,
+        id_ciudad: idCiudadAsignada,
+        ciudad_activa: Boolean(ciudadRes.activa),
+        ciudad_residencia: {
+          id: idCiudadAsignada,
+          nombre: ciudadRes.nombre || ciudad,
+          provincia: ciudadRes.provincia || provincia,
+          activa: Boolean(ciudadRes.activa),
+        },
+      };
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -386,13 +430,36 @@ const authService = {
   },
 
   async verifyEmail(email, code) {
-    const user = await this.findUserByEmail(email);
+    const emailKey = String(email || '').trim().toLowerCase();
+    const user = await this.findUserByEmail(emailKey);
     if (!user) throwError(404, 'Usuario no encontrado');
     if (user.email_verified) throwError(400, 'El email ya está verificado');
-    if (String(user.verification_code) !== String(code)) throwError(400, 'Código inválido');
-    if (new Date() > new Date(user.verification_expires)) throwError(400, 'El código ha expirado');
 
     const userId = resolveUserId(user);
+    if (!user.verification_code || !user.verification_expires) {
+      throwError(400, 'No hay un código activo. Solicitá uno nuevo.');
+    }
+    if (new Date() > new Date(user.verification_expires)) {
+      otpFailedAttempts.delete(emailKey);
+      throwError(400, 'El código ha expirado');
+    }
+
+    if (String(user.verification_code) !== String(code)) {
+      const attempts = (otpFailedAttempts.get(emailKey) || 0) + 1;
+      if (attempts >= OTP_MAX_FAILED_ATTEMPTS) {
+        otpFailedAttempts.delete(emailKey);
+        await UserModel.updateVerification(userId, {
+          email_verified: false,
+          verification_code: null,
+          verification_expires: null,
+        });
+        throwError(429, 'Superaste el máximo de intentos fallidos. Solicitá un nuevo código.');
+      }
+      otpFailedAttempts.set(emailKey, attempts);
+      throwError(400, 'Código inválido');
+    }
+
+    otpFailedAttempts.delete(emailKey);
     await UserModel.updateVerification(userId, {
       email_verified: true,
       verification_code: null,
@@ -401,7 +468,8 @@ const authService = {
   },
 
   async resendCode(email) {
-    const user = await this.findUserByEmail(email);
+    const emailClean = String(email || '').trim();
+    const user = await this.findUserByEmail(emailClean);
     if (!user) throwError(404, 'Usuario no encontrado');
     if (user.email_verified) throwError(400, 'El email ya está verificado');
 
@@ -409,13 +477,15 @@ const authService = {
     const expiresAt = getOtpExpirationDate();
     const userId = resolveUserId(user);
 
+    // Enviar primero el correo; si falla SMTP no sobrescribe el código anterior en BD
+    await emailService.enviarCodigoVerificacion(emailClean, otp);
+
     await UserModel.updateVerification(userId, {
-      email_verified: false, // Remains false
+      email_verified: false,
       verification_code: otp,
       verification_expires: expiresAt
     });
-
-    await emailService.enviarCodigoVerificacion(email, otp);
+    otpFailedAttempts.delete(emailClean.toLowerCase());
   },
 
   async login(email, password) {
@@ -425,13 +495,15 @@ const authService = {
 
     const user = await this.findUserByEmail(String(email).trim());
     if (!user) throwError(401, 'Credenciales inválidas');
+
+    // Validar contraseña ANTES de exponer estado de cuenta (evita enumeración/reenvío no autorizado)
+    const isMatch = user.password ? await bcrypt.compare(password, user.password) : false;
+    if (!isMatch) throwError(401, 'Credenciales inválidas');
+
     if (!user.activo) throwError(403, 'Cuenta deshabilitada', 'CUENTA_DESHABILITADA');
     if (!user.email_verified) {
       throwError(403, 'Debes verificar tu cuenta antes de iniciar sesión', 'EMAIL_NO_VERIFICADO');
     }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) throwError(401, 'Credenciales inválidas');
 
     const canonicalDbRole = getCanonicalRole(user.tipo_usuario);
     if (!canonicalDbRole) {

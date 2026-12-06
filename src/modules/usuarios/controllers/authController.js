@@ -1,6 +1,28 @@
 const authService = require('../services/authService');
 
 const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const cuitRegex = /^\d{2}-\d{8}-\d{1}$/;
+const phoneRegex = /^[0-9+() -]{7,20}$/;
+const cuitMultipliers = [5, 4, 3, 2, 7, 6, 5, 4, 3, 2];
+
+const validatePasswordStrength = (password) => {
+  const value = String(password || '');
+  if (value.length < 8) return 'La contraseña debe tener al menos 8 caracteres';
+  if (!/[A-Z]/.test(value)) return 'La contraseña debe contener al menos una mayúscula';
+  if (!/[0-9]/.test(value)) return 'La contraseña debe contener al menos un número';
+  return null;
+};
+
+const isValidCuit = (value) => {
+  const clean = String(value || '').trim();
+  if (!cuitRegex.test(clean)) return false;
+  const digits = clean.replace(/\D/g, '');
+  const sum = cuitMultipliers.reduce((acc, mult, i) => acc + Number(digits[i]) * mult, 0);
+  let expected = 11 - (sum % 11);
+  if (expected === 11) expected = 0;
+  if (expected === 10) expected = 9;
+  return Number(digits[10]) === expected;
+};
 
 const findMissingFields = (payload, fields) => fields.filter((field) => {
   const value = payload[field];
@@ -26,17 +48,25 @@ const forgotPassword = async (req, res, next) => {
     return res.status(200).json({ message: 'Te enviamos un enlace para restablecer tu contraseña.' });
   } catch (error) {
     if (error.status) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.codigo ? { codigo: error.codigo } : {}),
+      });
     }
     next(error);
   }
 };
 
 const resetPassword = async (req, res, next) => {
-  const { token, newPassword } = req.body;
+  const { token, newPassword } = req.body || {};
 
   if (!token || !newPassword) {
     return res.status(400).json({ error: 'Token y nueva contraseña son requeridos' });
+  }
+
+  const passwordError = validatePasswordStrength(newPassword);
+  if (passwordError) {
+    return res.status(400).json({ error: passwordError });
   }
 
   try {
@@ -44,14 +74,17 @@ const resetPassword = async (req, res, next) => {
     return res.status(200).json({ message: 'Contraseña actualizada correctamente' });
   } catch (error) {
     if (error.status) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.codigo ? { codigo: error.codigo } : {}),
+      });
     }
     next(error);
   }
 };
 
 const registerCitizen = async (req, res, next) => {
-  const missingFields = findMissingFields(req.body, ['nombre', 'apellido', 'email', 'password', 'provincia', 'ciudad', 'zona']);
+  const missingFields = findMissingFields(req.body, ['nombre', 'apellido', 'email', 'password', 'provincia', 'ciudad']);
   if (missingFields.length > 0) {
     return res.status(400).json({ error: `Faltan campos requeridos: ${missingFields.join(', ')}` });
   }
@@ -60,8 +93,9 @@ const registerCitizen = async (req, res, next) => {
     return res.status(400).json({ error: 'El email no tiene un formato válido' });
   }
 
-  if (String(req.body.password).length < 8) {
-    return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
+  const passwordError = validatePasswordStrength(req.body.password);
+  if (passwordError) {
+    return res.status(400).json({ error: passwordError });
   }
 
   try {
@@ -86,7 +120,7 @@ const registerCitizen = async (req, res, next) => {
 };
 
 const registerInstitution = async (req, res, next) => {
-  const missingFields = findMissingFields(req.body, ['contactName', 'email', 'password', 'institutionName', 'cuit', 'institutionType', 'phone', 'provincia', 'ciudad', 'zona', 'address']);
+  const missingFields = findMissingFields(req.body, ['contactName', 'email', 'password', 'institutionName', 'cuit', 'institutionType', 'phone', 'provincia', 'ciudad', 'address']);
   if (missingFields.length > 0) {
     return res.status(400).json({ error: `Faltan campos requeridos: ${missingFields.join(', ')}` });
   }
@@ -95,16 +129,34 @@ const registerInstitution = async (req, res, next) => {
     return res.status(400).json({ error: 'El email no tiene un formato válido' });
   }
 
-  if (String(req.body.password).length < 8) {
-    return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
+  const passwordError = validatePasswordStrength(req.body.password);
+  if (passwordError) {
+    return res.status(400).json({ error: passwordError });
+  }
+
+  if (!isValidCuit(req.body.cuit)) {
+    return res.status(400).json({ error: 'El CUIT no tiene un formato o dígito verificador válido (ej: 30-12345678-9)' });
+  }
+
+  if (!phoneRegex.test(String(req.body.phone).trim())) {
+    return res.status(400).json({ error: 'El teléfono de contacto no tiene un formato válido' });
   }
 
   try {
-    await authService.registerInstitution(req.body);
-    return res.status(201).json({ message: 'Institución registrada. Por favor verifica el email.' });
+    const result = await authService.registerInstitution(req.body);
+    return res.status(201).json({
+      ok: true,
+      message: 'Institución registrada. Por favor verifica el email.',
+      ciudad_activa: result?.ciudad_activa ?? false,
+      ciudad_residencia: result?.ciudad_residencia ?? null,
+      data: result || null,
+    });
   } catch (error) {
     if (error.status) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.codigo ? { codigo: error.codigo } : {}),
+      });
     }
     next(error);
   }
@@ -112,28 +164,49 @@ const registerInstitution = async (req, res, next) => {
 
 
 const verifyEmail = async (req, res, next) => {
-  const { email, code } = req.body;
+  const { email, code } = req.body || {};
+  const emailClean = String(email || '').trim();
+  const codeClean = String(code || '').trim();
+
+  if (!emailClean || !emailRegex.test(emailClean)) {
+    return res.status(400).json({ error: 'El correo electrónico es requerido y debe tener un formato válido' });
+  }
+
+  if (!/^\d{6}$/.test(codeClean)) {
+    return res.status(400).json({ error: 'El código de verificación debe tener exactamente 6 dígitos numéricos' });
+  }
 
   try {
-    await authService.verifyEmail(email, code);
+    await authService.verifyEmail(emailClean, codeClean);
     return res.status(200).json({ message: 'Email verificado correctamente' });
   } catch (error) {
     if (error.status) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.codigo ? { codigo: error.codigo } : {}),
+      });
     }
     next(error);
   }
 };
 
 const resendCode = async (req, res, next) => {
-  const { email } = req.body;
+  const { email } = req.body || {};
+  const emailClean = String(email || '').trim();
+
+  if (!emailClean || !emailRegex.test(emailClean)) {
+    return res.status(400).json({ error: 'El correo electrónico es requerido y debe tener un formato válido' });
+  }
 
   try {
-    await authService.resendCode(email);
+    await authService.resendCode(emailClean);
     return res.status(200).json({ message: 'Nuevo código enviado' });
   } catch (error) {
     if (error.status) {
-      return res.status(error.status).json({ error: error.message });
+      return res.status(error.status).json({
+        error: error.message,
+        ...(error.codigo ? { codigo: error.codigo } : {}),
+      });
     }
     next(error);
   }
@@ -248,6 +321,17 @@ const me = async (req, res, next) => {
       }
     }
 
+    let categoriasInstitucion = [];
+    const idInstitucionActual = req.user.id_institucion ?? usuario.id_institucion ?? null;
+    if (req.user.role === 'institucion' && idInstitucionActual) {
+      try {
+        const InstitutionModel = require('../../instituciones/institucionModel');
+        categoriasInstitucion = await InstitutionModel.getCategoriasByInstitucion(idInstitucionActual);
+      } catch (_) {
+        categoriasInstitucion = [];
+      }
+    }
+
     const payloadPerfil = {
       ...usuario,
       rol: req.user.role,
@@ -260,11 +344,12 @@ const me = async (req, res, next) => {
         activa: residenciaActiva,
       },
       ciudades_interes: ciudadesInteres,
-      id_institucion: req.user.id_institucion ?? usuario.id_institucion ?? null,
+      id_institucion: idInstitucionActual,
       institucion_verificada:
         req.user.institucion_verificada !== undefined
           ? req.user.institucion_verificada
           : Boolean(usuario.institucion_verificada),
+      categorias: categoriasInstitucion,
     };
 
     return res.json({
