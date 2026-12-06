@@ -256,7 +256,15 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
       }]]);
       // 2. updateSocialAuth
       db.query.mockResolvedValueOnce([{ affectedRows: 1 }]);
-      // 3. saveRefreshToken
+      // 3. getProfileData
+      db.query.mockResolvedValueOnce([[{
+        nombre: 'Vecino Verificado',
+        foto: null,
+        id_institucion: null,
+        institucion_verificada: null,
+        institucion_status: null,
+      }]]);
+      // 4. saveRefreshToken
       db.query.mockResolvedValueOnce([{ insertId: 10 }]);
 
       const res = await request(app)

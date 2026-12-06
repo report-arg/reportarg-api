@@ -51,6 +51,15 @@ const UserModel = {
     );
   },
 
+  async claimUnverifiedSocialAuth(userId, { password, auth_provider }) {
+    await db.query(
+      `UPDATE usuarios
+       SET password = ?, email_verified = 1, verification_code = NULL, verification_expires = NULL, auth_provider = ?
+       WHERE id_usuario = ?`,
+      [password, auth_provider, userId]
+    );
+  },
+
 
   // Listar todos con filtros opcionales y paginación
   async getAll({ busqueda, rol, estado, id_ciudad, pagina = 1, limite = 20 } = {}) {

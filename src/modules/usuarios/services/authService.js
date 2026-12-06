@@ -13,6 +13,7 @@ const { BUSINESS_RULES } = require('../../../constants/businessRules');
 
 const OTP_EXPIRATION_MINUTES = 15;
 const OTP_MAX_FAILED_ATTEMPTS = 5;
+const ACCESS_TOKEN_EXPIRATION = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
 const REFRESH_TOKEN_EXPIRATION_DAYS = 7;
 const RESET_TOKEN_EXPIRATION = '30m';
 const ALLOWED_SOCIAL_PROVIDERS = new Set(['google', 'facebook']);
@@ -147,12 +148,12 @@ const authService = {
     const accessToken = jwt.sign(
       { id: userId, email, role: normalizedRole },
       process.env.JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: ACCESS_TOKEN_EXPIRATION }
     );
     const refreshToken = jwt.sign(
       { id: userId, email, role: normalizedRole },
       process.env.JWT_REFRESH_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: `${REFRESH_TOKEN_EXPIRATION_DAYS}d` }
     );
     return { accessToken, refreshToken };
   },
@@ -602,28 +603,56 @@ const authService = {
     const normalizedProvider = verifiedIdentity.provider;
 
     let user = await this.findUserByEmail(verifiedEmail);
-    if (!user) {
-      const rawPassword = `${normalizedProvider}:${verifiedEmail}:${Date.now()}`;
-      const hashedPassword = await bcrypt.hash(rawPassword, 10);
+    let isNewSocialUser = false;
 
-      const insertId = await UserModel.createAuthUser(null, {
-        email: verifiedEmail,
-        password: hashedPassword,
-        email_verified: true,
-        verification_code: null,
-        verification_expires: null,
-        auth_provider: normalizedProvider,
-        activo: true,
-        id_ciudad: null,
-        tipo_usuario: ROLES.CIUDADANO,
-      });
-      user = {
-        id_usuario: insertId,
-        email: verifiedEmail,
-        activo: true,
-        email_verified: true,
-        tipo_usuario: ROLES.CIUDADANO,
-      };
+    if (!user) {
+      isNewSocialUser = true;
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const hashedPassword = await bcrypt.hash(randomPassword, 10);
+      const nameParts = String(verifiedName || '').trim().split(/\s+/).filter(Boolean);
+      const citizenNombre = nameParts[0] || verifiedEmail.split('@')[0];
+      const citizenApellido = nameParts.slice(1).join(' ');
+
+      const connection = await db.getConnection();
+      await connection.beginTransaction();
+      try {
+        const insertId = await UserModel.createAuthUser(connection, {
+          email: verifiedEmail,
+          password: hashedPassword,
+          email_verified: true,
+          verification_code: null,
+          verification_expires: null,
+          auth_provider: normalizedProvider,
+          activo: true,
+          id_ciudad: null,
+          tipo_usuario: ROLES.CIUDADANO,
+        });
+
+        await CiudadanoModel.create(connection, {
+          id_usuario: insertId,
+          nombre: citizenNombre,
+          apellido: citizenApellido,
+          provincia: null,
+          ciudad: null,
+          zona: null,
+        });
+
+        await connection.commit();
+
+        user = {
+          id_usuario: insertId,
+          email: verifiedEmail,
+          activo: true,
+          email_verified: true,
+          id_ciudad: null,
+          tipo_usuario: ROLES.CIUDADANO,
+        };
+      } catch (err) {
+        await connection.rollback();
+        throw err;
+      } finally {
+        connection.release();
+      }
     } else {
       // Un usuario inhabilitado NUNCA puede iniciar sesión ni reactivarse mediante proveedor social
       if (!user.activo) {
@@ -636,10 +665,22 @@ const authService = {
       }
 
       const userId = resolveUserId(user);
-      await UserModel.updateSocialAuth(userId, {
-        email_verified: true,
-        auth_provider: normalizedProvider,
-      });
+      if (!user.email_verified) {
+        // Previene pre-account takeover: invalida contraseña y OTP de un borrador local no verificado
+        const randomPassword = crypto.randomBytes(32).toString('hex');
+        const hashedPassword = await bcrypt.hash(randomPassword, 10);
+        await UserModel.claimUnverifiedSocialAuth(userId, {
+          password: hashedPassword,
+          auth_provider: normalizedProvider,
+        });
+        otpFailedAttempts.delete(verifiedEmail.toLowerCase());
+      } else {
+        await UserModel.updateSocialAuth(userId, {
+          email_verified: true,
+          auth_provider: normalizedProvider,
+        });
+      }
+
       user = {
         ...user,
         id_usuario: userId,
@@ -649,10 +690,38 @@ const authService = {
     }
 
     const userId = resolveUserId(user);
-    const userType = await this.resolveUserRole(userId, user.tipo_usuario);
-    const { accessToken, refreshToken } = this.createTokens(userId, verifiedEmail, userType);
+    let userType = await this.resolveUserRole(userId, user.tipo_usuario);
+    const perfilRow = isNewSocialUser ? null : await UserModel.getProfileData(userId);
 
+    if (perfilRow?.id_institucion && userType !== ROLES.ADMIN) {
+      userType = ROLES.INSTITUCION;
+    }
+
+    // Regla ADMIN-01: si la institución fue rechazada y superó la ventana de gracia de 7 días, inhabilitar cuenta
+    if (
+      perfilRow?.id_institucion &&
+      perfilRow.institucion_status === 'rejected' &&
+      perfilRow.fecha_rechazo
+    ) {
+      const elapsedMs = Date.now() - new Date(perfilRow.fecha_rechazo).getTime();
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      if (Number.isFinite(elapsedMs) && elapsedMs > sevenDaysMs) {
+        await UserModel.setEstado(userId, false);
+        await RefreshTokenModel.deleteByUserId(userId);
+        throwError(
+          403,
+          'El plazo de 7 días tras el rechazo de la solicitud institucional ha expirado y la cuenta fue cerrada.',
+          'CUENTA_DESHABILITADA'
+        );
+      }
+    }
+
+    const { accessToken, refreshToken } = this.createTokens(userId, verifiedEmail, userType);
     await this.saveRefreshToken(refreshToken, userId, userType);
+
+    const institucionVerificada = perfilRow?.id_institucion
+      ? Number(perfilRow.institucion_verificada) === 1
+      : false;
 
     return {
       accessToken,
@@ -660,9 +729,17 @@ const authService = {
       user: {
         id: userId,
         email: verifiedEmail,
-        name: verifiedName,
+        name: perfilRow?.nombre || verifiedName,
+        nombre: perfilRow?.nombre || verifiedName,
+        foto: perfilRow?.foto || null,
         role: userType,
         email_verified: true,
+        id_ciudad: user.id_ciudad || null,
+        id_institucion: perfilRow?.id_institucion || null,
+        institucion_verificada: institucionVerificada,
+        institucion_status: perfilRow?.institucion_status || null,
+        motivo_rechazo: perfilRow?.motivo_rechazo || null,
+        fecha_rechazo: perfilRow?.fecha_rechazo || null,
       }
     };
   },
@@ -724,7 +801,7 @@ const authService = {
       const newAccessToken = jwt.sign(
         { id: user.id, email: user.email, role: normalizeRole(roleActual) },
         process.env.JWT_SECRET,
-        { expiresIn: '15m' }
+        { expiresIn: ACCESS_TOKEN_EXPIRATION }
       );
       return newAccessToken;
     } catch (err) {
