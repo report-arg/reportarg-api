@@ -1,6 +1,7 @@
 const path = require('path');
 const db = require('../config/db');
 const AuditoriaModel = require('../modules/admin/auditoriaModel');
+const SolicitudActivacionModel = require('../modules/admin/solicitudActivacionModel');
 
 // Fallback robusto en memoria con el dataset completo INDEC/Georef cargado
 let catalogoLocalidadesMemoria = [];
@@ -708,6 +709,17 @@ const cityService = {
               id_institucion_principal: principal.id_institucion,
               institucion_principal_nombre: principal.nombre,
             },
+          },
+          connection
+        );
+
+        // Marcar como aprobadas las solicitudes de activación pendientes para esta ciudad
+        await SolicitudActivacionModel.aprobarPendientesDeCiudad(
+          {
+            idCiudad: idNum,
+            nombreCiudad: ciudad.nombre,
+            provincia: ciudad.provincia,
+            idAdmin,
           },
           connection
         );

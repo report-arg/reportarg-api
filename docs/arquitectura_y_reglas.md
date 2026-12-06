@@ -272,6 +272,18 @@ pero NUNCA debe:
 La activación debe continuar siendo una decisión explícita del Administrador.
 Las solicitudes sirven como información para esa decisión.
 
+### Contrato implementado (Solicitudes de Activación de Ciudades y Pantalla Reutilizable)
+
+- **Persistencia:** Tabla `solicitudes_activacion_ciudad` creada en la migración `015_solicitudes_activacion_ciudad.sql`, diferenciando `tipo_solicitud` (`'activacion' | 'reactivacion'`), `tipo_solicitante` (`'ciudadano' | 'institucion'`), `postula_principal`, `estado` (`'pendiente' | 'aprobada' | 'rechazada'`) y `motivo_rechazo`, conservando el historial de rechazos anteriores.
+- **Ruta confirmada en frontend:** `/solicitud-activacion` (componente reutilizable `EstadoCiudadSolicitudView`).
+- **Endpoints:**
+  - `GET /api/ciudades/solicitudes-activacion/estado`: Devuelve el estado real de la ciudad, solicitud vigente, historial y, si la sesión es institucional, el estado y motivo de rechazo institucional (con `puede_explorar_visitante = false`).
+  - `POST /api/ciudades/solicitudes-activacion`: Registra una nueva solicitud de activación o reactivación (previniendo duplicados pendientes para el mismo usuario y localidad, y bloqueando ciudades ya activas).
+  - `GET /api/admin/ciudades/solicitudes-activacion`: Lista solicitudes para la bandeja administrativa priorizando postulaciones a institución principal y solicitudes institucionales.
+  - `PUT /api/admin/ciudades/solicitudes-activacion/:id/rechazar`: Rechaza una solicitud con motivo obligatorio y auditoría.
+- **Sincronización al activar ciudad:** Al activar una ciudad desde `PATCH /api/admin/ciudades/:id/estado`, las solicitudes `pendiente` de esa localidad se marcan automáticamente como `aprobada` dentro de la misma transacción.
+- **Coherencia institucional:** `requireInstitucion` bloquea operaciones si `ciudad_activa === false` (`403 CIUDAD_INACTIVA`); `PATCH /api/auth/me/perfil` impide modificar ciudad/provincia operativa tanto a ciudadanos como a instituciones; y los endpoints de lectura comunitaria ignoran overrides de `?id_ciudad` para cuentas institucionales.
+
 ---
 
 # 8. Ciudad de residencia

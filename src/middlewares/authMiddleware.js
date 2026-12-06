@@ -118,11 +118,18 @@ const requireRole = (...allowedRoles) => {
       });
     }
 
-    // Regla transversal: ninguna institución no verificada o inhabilitada puede ejecutar acciones protegidas
+    // Regla transversal: ninguna institución no verificada o en ciudad inactiva puede ejecutar acciones protegidas
     if (req.user.role === ROLES.INSTITUCION && !req.user.institucion_verificada) {
       return res.status(403).json({
         error: 'Institución pendiente de verificación o inhabilitada. Las capacidades operativas institucionales requieren aprobación previa.',
         codigo: 'INSTITUCION_NO_VERIFICADA',
+      });
+    }
+
+    if (req.user.role === ROLES.INSTITUCION && req.user.ciudad_activa === false) {
+      return res.status(403).json({
+        error: 'Tu ciudad operativa no se encuentra activa actualmente en ReportARG. Solicitá su activación antes de operar.',
+        codigo: 'CIUDAD_INACTIVA',
       });
     }
 
@@ -155,6 +162,13 @@ const requireInstitucion = (req, res, next) => {
     return res.status(403).json({
       error: 'Institución pendiente de verificación o inhabilitada. Las capacidades operativas institucionales requieren aprobación previa.',
       codigo: 'INSTITUCION_NO_VERIFICADA',
+    });
+  }
+
+  if (req.user.ciudad_activa === false) {
+    return res.status(403).json({
+      error: 'Tu ciudad operativa no se encuentra activa actualmente en ReportARG. Solicitá su activación antes de operar.',
+      codigo: 'CIUDAD_INACTIVA',
     });
   }
 
