@@ -44,6 +44,14 @@ if (process.env.NODE_ENV !== 'test') {
   });
 }
 
+const escapeHtml = (value) =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
 const sendAndLog = async (mailOptions) => {
   const info = await transporter.sendMail(mailOptions);
   if (process.env.NODE_ENV !== 'test') {
@@ -75,7 +83,7 @@ const emailService = {
           <h2 style="color: #005CE6; margin-bottom: 8px;">Código de verificación</h2>
           <p style="color: #334155; font-size: 14px;">Utilizá el siguiente código de 6 dígitos para verificar tu cuenta en ReportARG.</p>
           <div style="background: #f0f7ff; border: 1px solid #dbeafe; color: #005CE6; padding: 16px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; margin: 24px 0; border-radius: 10px;">
-            ${code}
+            ${escapeHtml(code)}
           </div>
           <p style="color: #64748b; font-size: 12px;">Si no solicitaste este código, ignorá este mensaje.</p>
           <p style="color: #64748b; font-size: 12px;">Este código expira en 15 minutos.</p>
@@ -93,7 +101,7 @@ const emailService = {
       subject: 'Tu cuenta en ReportARG fue creada',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #005CE6; margin-bottom: 8px;">Hola ${nombre}</h2>
+          <h2 style="color: #005CE6; margin-bottom: 8px;">Hola ${escapeHtml(nombre)}</h2>
           <p style="color: #334155; font-size: 14px;">Tu cuenta en ReportARG fue creada exitosamente por un administrador.</p>
           <p style="color: #334155; font-size: 14px;">Ya podés ingresar al sistema con tu correo registrado.</p>
           <a href="${process.env.FRONTEND_URL || 'http://localhost:3000'}/login" style="display: inline-block; margin: 24px 0; padding: 12px 28px; background: #005CE6; color: #fff; text-decoration: none; border-radius: 10px; font-weight: bold; font-size: 14px;">
@@ -113,10 +121,10 @@ const emailService = {
       subject: 'Actualización sobre la verificación de tu institución en ReportARG',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #005CE6; margin-bottom: 8px;">Hola, ${nombreInstitucion}</h2>
+          <h2 style="color: #005CE6; margin-bottom: 8px;">Hola, ${escapeHtml(nombreInstitucion)}</h2>
           <p style="color: #334155; font-size: 14px;">Lamentamos informarte que la verificación de tu institución no fue aprobada.</p>
           <div style="background: #fff8e1; border-left: 4px solid #f5c842; padding: 12px 16px; border-radius: 6px; margin: 16px 0;">
-            <p style="margin: 0; font-size: 13px; color: #7a6000;"><strong>Motivo:</strong> ${motivo}</p>
+            <p style="margin: 0; font-size: 13px; color: #7a6000;"><strong>Motivo:</strong> ${escapeHtml(motivo)}</p>
           </div>
           <p style="color: #334155; font-size: 14px;">Si creés que hubo un error, podés corregir los datos ingresando a tu cuenta o responder este correo.</p>
           <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0;" />
@@ -133,7 +141,7 @@ const emailService = {
       subject: '¡Tu institución fue verificada en ReportARG!',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; border: 1px solid #e2e8f0; border-radius: 12px;">
-          <h2 style="color: #005CE6; margin-bottom: 8px;">¡Felicitaciones, ${nombreInstitucion}!</h2>
+          <h2 style="color: #005CE6; margin-bottom: 8px;">¡Felicitaciones, ${escapeHtml(nombreInstitucion)}!</h2>
           <p style="color: #334155; font-size: 14px;">Tu institución fue verificada exitosamente en ReportARG.</p>
           <p style="color: #334155; font-size: 14px;">A partir de ahora podés gestionar reclamos, publicar comunicados oficiales y participar activamente en la plataforma.</p>
           <a href="${process.env.FRONTEND_URL || 'http://localhost:3000'}/login" style="display: inline-block; margin: 24px 0; padding: 12px 28px; background: #005CE6; color: #fff; text-decoration: none; border-radius: 10px; font-weight: bold; font-size: 14px;">

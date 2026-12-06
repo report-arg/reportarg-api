@@ -104,7 +104,7 @@ const cityService = {
     const provClean = String(provincia).trim();
     const provKey = provClean.toLowerCase();
     const queryTerm = q ? String(q).trim().toLowerCase() : '';
-    const maxLimit = Math.min(Math.max(Number(limit) || 50, 1), 300);
+    const maxLimit = Math.min(Math.max(Number(limit) || 50, 1), 1500);
 
     // Obtener ciudades activas en ReportARG para la provincia indicada
     let ciudadesActivasMap = new Map();

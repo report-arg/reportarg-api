@@ -33,7 +33,9 @@ function throwError(status, message, codigo = undefined) {
 
 const authService = {
   async findUserByEmail(email) {
-    return await UserModel.findByEmail(email);
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail) return null;
+    return await UserModel.findByEmail(cleanEmail);
   },
 
   async resolveUserRole(userId, defaultRole) {
@@ -236,14 +238,6 @@ const authService = {
   },
 
   async registerCitizen({ nombre, apellido, email, password, provincia, ciudad, zona }) {
-    const existingUser = await this.findUserByEmail(email);
-    const isUnverifiedDraft =
-      existingUser &&
-      (existingUser.email_verified === 0 || existingUser.email_verified === false);
-    if (existingUser && !isUnverifiedDraft) {
-      throwError(400, 'El email ya está registrado');
-    }
-
     const nombreClean = String(nombre || '').trim();
     const apellidoClean = String(apellido || '').trim();
     const emailClean = String(email || '').trim();
@@ -253,6 +247,14 @@ const authService = {
 
     if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean) {
       throwError(400, 'Todos los datos obligatorios de registro y residencia son requeridos');
+    }
+
+    const existingUser = await this.findUserByEmail(emailClean);
+    const isUnverifiedDraft =
+      existingUser &&
+      (existingUser.email_verified === 0 || existingUser.email_verified === false);
+    if (existingUser && !isUnverifiedDraft) {
+      throwError(400, 'El email ya está registrado');
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -314,6 +316,7 @@ const authService = {
       // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
       await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
+      otpFailedAttempts.delete(emailClean.toLowerCase());
 
       return {
         id_usuario: userId,
@@ -335,7 +338,8 @@ const authService = {
   },
 
   async registerInstitution({ contactName, email, password, institutionName, cuit, institutionType, phone, provincia, ciudad, zona, address }) {
-    const existingUser = await this.findUserByEmail(email);
+    const emailClean = String(email || '').trim();
+    const existingUser = await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
@@ -361,7 +365,6 @@ const authService = {
         );
       }
 
-      const emailClean = String(email || '').trim();
       const zonaClean = zona ? String(zona).trim() || null : null;
       const idCiudadAsignada = ciudadRes.id_ciudad;
 
@@ -409,6 +412,7 @@ const authService = {
       // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
       await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
+      otpFailedAttempts.delete(emailClean.toLowerCase());
 
       return {
         id_usuario: userId,
