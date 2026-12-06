@@ -28,7 +28,7 @@ const UserModel = {
     const [result] = await executor.query(
       `INSERT INTO usuarios (email, password, email_verified, verification_code, verification_expires, auth_provider, activo, id_ciudad, tipo_usuario)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [email, password, email_verified ? 1 : 0, verification_code, verification_expires, auth_provider || 'local', activo ? 1 : 0, id_ciudad || null, tipo_usuario || 'usuario']
+      [email, password, email_verified ? 1 : 0, verification_code, verification_expires, auth_provider || 'local', activo ? 1 : 0, id_ciudad || null, tipo_usuario || 'ciudadano']
     );
     return result.insertId;
   },
@@ -263,16 +263,6 @@ const UserModel = {
   },
 
   // Crear usuario simple
-  async create({ email, password, rol, estado, id_ciudad = null }) {
-    const bcrypt = require('bcryptjs');
-    const hash = await bcrypt.hash(password, 10);
-    const [result] = await db.query(`
-      INSERT INTO usuarios (email, password, tipo_usuario, activo, id_ciudad)
-      VALUES (?, ?, ?, ?, ?)
-    `, [email, hash, rol.toLowerCase(), estado === 'activo' ? 1 : 0, id_ciudad]);
-    return result.insertId;
-  },
-
   // Actualizar datos de perfil (nombre y foto) según el rol sin exponer SQL en el controlador
   async updateProfileData(userId, rol, { nombre, foto, usuarioActual }) {
     if (rol === 'institucion') {
