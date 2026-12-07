@@ -157,6 +157,36 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       expect(conn.release).toHaveBeenCalledTimes(1);
       expect(next).toHaveBeenCalledWith(expect.any(Error));
     });
+
+    test('evita sobrescribir un borrador si se verificó concurrentemente (TOCTOU → 400 + rollback)', async () => {
+      const conn = createMockConnection();
+      // Simula que el UPDATE WHERE id_usuario = ? AND email_verified = 0 AND activo = 1 afectó 0 filas
+      conn.query.mockResolvedValueOnce([{ affectedRows: 0 }]);
+      db.query.mockResolvedValueOnce([[{
+        id_usuario: 77,
+        email: 'institucion@municipio.gob.ar',
+        activo: 1,
+        email_verified: 0,
+      }]]);
+      db.getConnection.mockResolvedValueOnce(conn);
+      cityService.findOrCreateCity.mockResolvedValueOnce({
+        id_ciudad: 7,
+        nombre: 'Paraná',
+        provincia: 'Entre Ríos',
+        activa: true,
+      });
+
+      const req = { body: validBody };
+      const res = createMockRes();
+      const next = jest.fn();
+
+      await authController.registerInstitution(req, res, next);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.error).toMatch(/email ya está registrado/i);
+      expect(conn.rollback).toHaveBeenCalledTimes(1);
+      expect(conn.commit).not.toHaveBeenCalled();
+    });
   });
 
   describe('verifyEmail (validación, expiración y bloqueo tras 5 intentos fallidos)', () => {
@@ -382,3 +412,4 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
     });
   });
 });
+

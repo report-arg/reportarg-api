@@ -253,6 +253,7 @@ const authService = {
     const existingUser = await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
+      Boolean(existingUser.activo) &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
     if (existingUser && !isUnverifiedDraft) {
       throwError(400, 'El email ya está registrado');
@@ -282,13 +283,16 @@ const authService = {
       let userId;
       if (isUnverifiedDraft) {
         userId = resolveUserId(existingUser);
-        await connection.query(
+        const [updateResult] = await connection.query(
           `UPDATE usuarios
            SET password = ?, verification_code = ?, verification_expires = ?,
-               activo = 1, id_ciudad = ?, tipo_usuario = ?
-           WHERE id_usuario = ?`,
+               id_ciudad = ?, tipo_usuario = ?
+           WHERE id_usuario = ? AND email_verified = 0 AND activo = 1`,
           [hashedPassword, otp, expiresAt, idCiudadActiva || null, ROLES.CIUDADANO, userId]
         );
+        if (!updateResult || updateResult.affectedRows !== 1) {
+          throwError(400, 'El email ya está registrado');
+        }
         await connection.query('DELETE FROM instituciones WHERE id_usuario = ?', [userId]);
         await connection.query('DELETE FROM ciudadanos WHERE id_usuario = ?', [userId]);
       } else {
@@ -343,6 +347,7 @@ const authService = {
     const existingUser = await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
+      Boolean(existingUser.activo) &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
     if (existingUser && !isUnverifiedDraft) {
       throwError(400, 'El email ya está registrado');
@@ -372,13 +377,16 @@ const authService = {
       let userId;
       if (isUnverifiedDraft) {
         userId = resolveUserId(existingUser);
-        await connection.query(
+        const [updateResult] = await connection.query(
           `UPDATE usuarios
            SET password = ?, verification_code = ?, verification_expires = ?,
-               activo = 1, id_ciudad = ?, tipo_usuario = ?
-           WHERE id_usuario = ?`,
+               id_ciudad = ?, tipo_usuario = ?
+           WHERE id_usuario = ? AND email_verified = 0 AND activo = 1`,
           [hashedPassword, otp, expiresAt, idCiudadAsignada, ROLES.INSTITUCION, userId]
         );
+        if (!updateResult || updateResult.affectedRows !== 1) {
+          throwError(400, 'El email ya está registrado');
+        }
         await connection.query('DELETE FROM ciudadanos WHERE id_usuario = ?', [userId]);
         await connection.query('DELETE FROM instituciones WHERE id_usuario = ?', [userId]);
       } else {
