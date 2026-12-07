@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const emailService = require('../../../services/emailService');
@@ -11,13 +12,18 @@ const { ROLES, normalizeRole, getCanonicalRole } = require('../../../constants/r
 const { BUSINESS_RULES } = require('../../../constants/businessRules');
 
 const OTP_EXPIRATION_MINUTES = 15;
+const OTP_MAX_FAILED_ATTEMPTS = 5;
+const ACCESS_TOKEN_EXPIRATION = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
 const REFRESH_TOKEN_EXPIRATION_DAYS = 7;
 const RESET_TOKEN_EXPIRATION = '30m';
 const ALLOWED_SOCIAL_PROVIDERS = new Set(['google', 'facebook']);
+const otpFailedAttempts = new Map();
 
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
+const generateOTP = () => crypto.randomInt(100000, 1000000).toString();
 const getOtpExpirationDate = () => new Date(Date.now() + OTP_EXPIRATION_MINUTES * 60 * 1000);
 const resolveUserId = (user) => user.id_usuario || user.id;
+const getPasswordFingerprint = (passwordHash) =>
+  crypto.createHash('sha256').update(String(passwordHash || '')).digest('hex').slice(0, 16);
 
 function throwError(status, message, codigo = undefined) {
   const err = new Error(message);
@@ -28,7 +34,9 @@ function throwError(status, message, codigo = undefined) {
 
 const authService = {
   async findUserByEmail(email) {
-    return await UserModel.findByEmail(email);
+    const cleanEmail = String(email || '').trim();
+    if (!cleanEmail) return null;
+    return await UserModel.findByEmail(cleanEmail);
   },
 
   async resolveUserRole(userId, defaultRole) {
@@ -140,12 +148,12 @@ const authService = {
     const accessToken = jwt.sign(
       { id: userId, email, role: normalizedRole },
       process.env.JWT_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: ACCESS_TOKEN_EXPIRATION }
     );
     const refreshToken = jwt.sign(
       { id: userId, email, role: normalizedRole },
       process.env.JWT_REFRESH_SECRET,
-      { expiresIn: '7d' }
+      { expiresIn: `${REFRESH_TOKEN_EXPIRATION_DAYS}d` }
     );
     return { accessToken, refreshToken };
   },
@@ -165,13 +173,24 @@ const authService = {
   async forgotPassword(email) {
     const user = await this.findUserByEmail(email);
     if (!user) throwError(404, 'No existe una cuenta registrada con ese correo');
-    if (!user.activo) throwError(403, 'La cuenta está deshabilitada');
+    if (!user.activo) throwError(403, 'La cuenta está deshabilitada', 'CUENTA_DESHABILITADA');
+    if (!user.email_verified) {
+      throwError(
+        403,
+        'Debés verificar tu correo electrónico antes de restablecer tu contraseña.',
+        'EMAIL_NO_VERIFICADO'
+      );
+    }
 
     const resetSecret = process.env.JWT_RESET_SECRET || process.env.JWT_SECRET;
     if (!resetSecret) throwError(500, 'Configuración de seguridad incompleta para recuperación de contraseña');
 
     const token = jwt.sign(
-      { email: user.email, purpose: 'password-reset' },
+      {
+        email: user.email,
+        purpose: 'password-reset',
+        pwdFp: getPasswordFingerprint(user.password),
+      },
       resetSecret,
       { expiresIn: RESET_TOKEN_EXPIRATION }
     );
@@ -198,6 +217,19 @@ const authService = {
 
     const user = await this.findUserByEmail(payload.email);
     if (!user) throwError(404, 'Usuario no encontrado');
+    if (!user.activo) throwError(403, 'La cuenta está deshabilitada', 'CUENTA_DESHABILITADA');
+    if (!user.email_verified) {
+      throwError(
+        403,
+        'Debés verificar tu correo electrónico antes de restablecer tu contraseña.',
+        'EMAIL_NO_VERIFICADO'
+      );
+    }
+
+    // Invalida el enlace automáticamente tras un cambio exitoso de contraseña (token de un solo uso)
+    if (payload.pwdFp && payload.pwdFp !== getPasswordFingerprint(user.password)) {
+      throwError(400, 'Este enlace de recuperación ya fue utilizado o expiró');
+    }
 
     const userId = resolveUserId(user);
     const hashedPassword = await bcrypt.hash(newPassword, 10);
@@ -207,23 +239,24 @@ const authService = {
   },
 
   async registerCitizen({ nombre, apellido, email, password, provincia, ciudad, zona }) {
-    const existingUser = await this.findUserByEmail(email);
-    const isUnverifiedDraft =
-      existingUser &&
-      (existingUser.email_verified === 0 || existingUser.email_verified === false);
-    if (existingUser && !isUnverifiedDraft) {
-      throwError(400, 'El email ya está registrado');
-    }
-
     const nombreClean = String(nombre || '').trim();
     const apellidoClean = String(apellido || '').trim();
     const emailClean = String(email || '').trim();
     const provinciaClean = String(provincia || '').trim();
     const ciudadClean = String(ciudad || '').trim();
-    const zonaClean = String(zona || '').trim();
+    const zonaClean = zona ? String(zona).trim() || null : null;
 
-    if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean || !zonaClean) {
+    if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean) {
       throwError(400, 'Todos los datos obligatorios de registro y residencia son requeridos');
+    }
+
+    const existingUser = await this.findUserByEmail(emailClean);
+    const isUnverifiedDraft =
+      existingUser &&
+      Boolean(existingUser.activo) &&
+      (existingUser.email_verified === 0 || existingUser.email_verified === false);
+    if (existingUser && !isUnverifiedDraft) {
+      throwError(400, 'El email ya está registrado');
     }
 
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -250,13 +283,16 @@ const authService = {
       let userId;
       if (isUnverifiedDraft) {
         userId = resolveUserId(existingUser);
-        await connection.query(
+        const [updateResult] = await connection.query(
           `UPDATE usuarios
            SET password = ?, verification_code = ?, verification_expires = ?,
-               activo = 1, id_ciudad = ?, tipo_usuario = ?
-           WHERE id_usuario = ?`,
+               id_ciudad = ?, tipo_usuario = ?
+           WHERE id_usuario = ? AND email_verified = 0 AND activo = 1`,
           [hashedPassword, otp, expiresAt, idCiudadActiva || null, ROLES.CIUDADANO, userId]
         );
+        if (!updateResult || updateResult.affectedRows !== 1) {
+          throwError(400, 'El email ya está registrado');
+        }
         await connection.query('DELETE FROM instituciones WHERE id_usuario = ?', [userId]);
         await connection.query('DELETE FROM ciudadanos WHERE id_usuario = ?', [userId]);
       } else {
@@ -282,8 +318,10 @@ const authService = {
         zona: zonaClean
       });
 
-      await connection.commit();
+      // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
       await emailService.enviarCodigoVerificacion(emailClean, otp);
+      await connection.commit();
+      otpFailedAttempts.delete(emailClean.toLowerCase());
 
       return {
         id_usuario: userId,
@@ -305,9 +343,11 @@ const authService = {
   },
 
   async registerInstitution({ contactName, email, password, institutionName, cuit, institutionType, phone, provincia, ciudad, zona, address }) {
-    const existingUser = await this.findUserByEmail(email);
+    const emailClean = String(email || '').trim();
+    const existingUser = await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
+      Boolean(existingUser.activo) &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
     if (existingUser && !isUnverifiedDraft) {
       throwError(400, 'El email ya está registrado');
@@ -324,7 +364,6 @@ const authService = {
       const ciudadRes = await cityService.findOrCreateCity(ciudad, provincia, connection);
 
       if (!ciudadRes || !ciudadRes.id_ciudad) {
-        await connection.rollback();
         throwError(
           400,
           'La ciudad o localidad indicada no pertenece al padrón oficial para la provincia seleccionada.',
@@ -332,23 +371,27 @@ const authService = {
         );
       }
 
+      const zonaClean = zona ? String(zona).trim() || null : null;
       const idCiudadAsignada = ciudadRes.id_ciudad;
 
       let userId;
       if (isUnverifiedDraft) {
         userId = resolveUserId(existingUser);
-        await connection.query(
+        const [updateResult] = await connection.query(
           `UPDATE usuarios
            SET password = ?, verification_code = ?, verification_expires = ?,
-               activo = 1, id_ciudad = ?, tipo_usuario = ?
-           WHERE id_usuario = ?`,
+               id_ciudad = ?, tipo_usuario = ?
+           WHERE id_usuario = ? AND email_verified = 0 AND activo = 1`,
           [hashedPassword, otp, expiresAt, idCiudadAsignada, ROLES.INSTITUCION, userId]
         );
+        if (!updateResult || updateResult.affectedRows !== 1) {
+          throwError(400, 'El email ya está registrado');
+        }
         await connection.query('DELETE FROM ciudadanos WHERE id_usuario = ?', [userId]);
         await connection.query('DELETE FROM instituciones WHERE id_usuario = ?', [userId]);
       } else {
         userId = await UserModel.createAuthUser(connection, {
-          email,
+          email: emailClean,
           password: hashedPassword,
           email_verified: false,
           verification_code: otp,
@@ -366,17 +409,31 @@ const authService = {
         tipo: institutionType,
         cuit: cuit ? String(cuit).trim() : null,
         nombre_contacto: contactName ? String(contactName).trim() : null,
-        telefono: phone,
+        telefono: phone ? String(phone).trim() : null,
         provincia,
         ciudad,
-        zona,
+        zona: zonaClean,
         direccion: address,
         status: 'pending',
         id_ciudad: idCiudadAsignada
       });
 
+      // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
+      await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
-      await emailService.enviarCodigoVerificacion(email, otp);
+      otpFailedAttempts.delete(emailClean.toLowerCase());
+
+      return {
+        id_usuario: userId,
+        id_ciudad: idCiudadAsignada,
+        ciudad_activa: Boolean(ciudadRes.activa),
+        ciudad_residencia: {
+          id: idCiudadAsignada,
+          nombre: ciudadRes.nombre || ciudad,
+          provincia: ciudadRes.provincia || provincia,
+          activa: Boolean(ciudadRes.activa),
+        },
+      };
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -386,13 +443,36 @@ const authService = {
   },
 
   async verifyEmail(email, code) {
-    const user = await this.findUserByEmail(email);
+    const emailKey = String(email || '').trim().toLowerCase();
+    const user = await this.findUserByEmail(emailKey);
     if (!user) throwError(404, 'Usuario no encontrado');
     if (user.email_verified) throwError(400, 'El email ya está verificado');
-    if (String(user.verification_code) !== String(code)) throwError(400, 'Código inválido');
-    if (new Date() > new Date(user.verification_expires)) throwError(400, 'El código ha expirado');
 
     const userId = resolveUserId(user);
+    if (!user.verification_code || !user.verification_expires) {
+      throwError(400, 'No hay un código activo. Solicitá uno nuevo.');
+    }
+    if (new Date() > new Date(user.verification_expires)) {
+      otpFailedAttempts.delete(emailKey);
+      throwError(400, 'El código ha expirado');
+    }
+
+    if (String(user.verification_code) !== String(code)) {
+      const attempts = (otpFailedAttempts.get(emailKey) || 0) + 1;
+      if (attempts >= OTP_MAX_FAILED_ATTEMPTS) {
+        otpFailedAttempts.delete(emailKey);
+        await UserModel.updateVerification(userId, {
+          email_verified: false,
+          verification_code: null,
+          verification_expires: null,
+        });
+        throwError(429, 'Superaste el máximo de intentos fallidos. Solicitá un nuevo código.');
+      }
+      otpFailedAttempts.set(emailKey, attempts);
+      throwError(400, 'Código inválido');
+    }
+
+    otpFailedAttempts.delete(emailKey);
     await UserModel.updateVerification(userId, {
       email_verified: true,
       verification_code: null,
@@ -401,7 +481,8 @@ const authService = {
   },
 
   async resendCode(email) {
-    const user = await this.findUserByEmail(email);
+    const emailClean = String(email || '').trim();
+    const user = await this.findUserByEmail(emailClean);
     if (!user) throwError(404, 'Usuario no encontrado');
     if (user.email_verified) throwError(400, 'El email ya está verificado');
 
@@ -409,13 +490,15 @@ const authService = {
     const expiresAt = getOtpExpirationDate();
     const userId = resolveUserId(user);
 
+    // Enviar primero el correo; si falla SMTP no sobrescribe el código anterior en BD
+    await emailService.enviarCodigoVerificacion(emailClean, otp);
+
     await UserModel.updateVerification(userId, {
-      email_verified: false, // Remains false
+      email_verified: false,
       verification_code: otp,
       verification_expires: expiresAt
     });
-
-    await emailService.enviarCodigoVerificacion(email, otp);
+    otpFailedAttempts.delete(emailClean.toLowerCase());
   },
 
   async login(email, password) {
@@ -425,13 +508,15 @@ const authService = {
 
     const user = await this.findUserByEmail(String(email).trim());
     if (!user) throwError(401, 'Credenciales inválidas');
+
+    // Validar contraseña ANTES de exponer estado de cuenta (evita enumeración/reenvío no autorizado)
+    const isMatch = user.password ? await bcrypt.compare(password, user.password) : false;
+    if (!isMatch) throwError(401, 'Credenciales inválidas');
+
     if (!user.activo) throwError(403, 'Cuenta deshabilitada', 'CUENTA_DESHABILITADA');
     if (!user.email_verified) {
       throwError(403, 'Debes verificar tu cuenta antes de iniciar sesión', 'EMAIL_NO_VERIFICADO');
     }
-
-    const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) throwError(401, 'Credenciales inválidas');
 
     const canonicalDbRole = getCanonicalRole(user.tipo_usuario);
     if (!canonicalDbRole) {
@@ -526,28 +611,56 @@ const authService = {
     const normalizedProvider = verifiedIdentity.provider;
 
     let user = await this.findUserByEmail(verifiedEmail);
-    if (!user) {
-      const rawPassword = `${normalizedProvider}:${verifiedEmail}:${Date.now()}`;
-      const hashedPassword = await bcrypt.hash(rawPassword, 10);
+    let isNewSocialUser = false;
 
-      const insertId = await UserModel.createAuthUser(null, {
-        email: verifiedEmail,
-        password: hashedPassword,
-        email_verified: true,
-        verification_code: null,
-        verification_expires: null,
-        auth_provider: normalizedProvider,
-        activo: true,
-        id_ciudad: null,
-        tipo_usuario: ROLES.CIUDADANO,
-      });
-      user = {
-        id_usuario: insertId,
-        email: verifiedEmail,
-        activo: true,
-        email_verified: true,
-        tipo_usuario: ROLES.CIUDADANO,
-      };
+    if (!user) {
+      isNewSocialUser = true;
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const hashedPassword = await bcrypt.hash(randomPassword, 10);
+      const nameParts = String(verifiedName || '').trim().split(/\s+/).filter(Boolean);
+      const citizenNombre = nameParts[0] || verifiedEmail.split('@')[0];
+      const citizenApellido = nameParts.slice(1).join(' ');
+
+      const connection = await db.getConnection();
+      await connection.beginTransaction();
+      try {
+        const insertId = await UserModel.createAuthUser(connection, {
+          email: verifiedEmail,
+          password: hashedPassword,
+          email_verified: true,
+          verification_code: null,
+          verification_expires: null,
+          auth_provider: normalizedProvider,
+          activo: true,
+          id_ciudad: null,
+          tipo_usuario: ROLES.CIUDADANO,
+        });
+
+        await CiudadanoModel.create(connection, {
+          id_usuario: insertId,
+          nombre: citizenNombre,
+          apellido: citizenApellido,
+          provincia: null,
+          ciudad: null,
+          zona: null,
+        });
+
+        await connection.commit();
+
+        user = {
+          id_usuario: insertId,
+          email: verifiedEmail,
+          activo: true,
+          email_verified: true,
+          id_ciudad: null,
+          tipo_usuario: ROLES.CIUDADANO,
+        };
+      } catch (err) {
+        await connection.rollback();
+        throw err;
+      } finally {
+        connection.release();
+      }
     } else {
       // Un usuario inhabilitado NUNCA puede iniciar sesión ni reactivarse mediante proveedor social
       if (!user.activo) {
@@ -560,10 +673,22 @@ const authService = {
       }
 
       const userId = resolveUserId(user);
-      await UserModel.updateSocialAuth(userId, {
-        email_verified: true,
-        auth_provider: normalizedProvider,
-      });
+      if (!user.email_verified) {
+        // Previene pre-account takeover: invalida contraseña y OTP de un borrador local no verificado
+        const randomPassword = crypto.randomBytes(32).toString('hex');
+        const hashedPassword = await bcrypt.hash(randomPassword, 10);
+        await UserModel.claimUnverifiedSocialAuth(userId, {
+          password: hashedPassword,
+          auth_provider: normalizedProvider,
+        });
+        otpFailedAttempts.delete(verifiedEmail.toLowerCase());
+      } else {
+        await UserModel.updateSocialAuth(userId, {
+          email_verified: true,
+          auth_provider: normalizedProvider,
+        });
+      }
+
       user = {
         ...user,
         id_usuario: userId,
@@ -573,10 +698,38 @@ const authService = {
     }
 
     const userId = resolveUserId(user);
-    const userType = await this.resolveUserRole(userId, user.tipo_usuario);
-    const { accessToken, refreshToken } = this.createTokens(userId, verifiedEmail, userType);
+    let userType = await this.resolveUserRole(userId, user.tipo_usuario);
+    const perfilRow = isNewSocialUser ? null : await UserModel.getProfileData(userId);
 
+    if (perfilRow?.id_institucion && userType !== ROLES.ADMIN) {
+      userType = ROLES.INSTITUCION;
+    }
+
+    // Regla ADMIN-01: si la institución fue rechazada y superó la ventana de gracia de 7 días, inhabilitar cuenta
+    if (
+      perfilRow?.id_institucion &&
+      perfilRow.institucion_status === 'rejected' &&
+      perfilRow.fecha_rechazo
+    ) {
+      const elapsedMs = Date.now() - new Date(perfilRow.fecha_rechazo).getTime();
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      if (Number.isFinite(elapsedMs) && elapsedMs > sevenDaysMs) {
+        await UserModel.setEstado(userId, false);
+        await RefreshTokenModel.deleteByUserId(userId);
+        throwError(
+          403,
+          'El plazo de 7 días tras el rechazo de la solicitud institucional ha expirado y la cuenta fue cerrada.',
+          'CUENTA_DESHABILITADA'
+        );
+      }
+    }
+
+    const { accessToken, refreshToken } = this.createTokens(userId, verifiedEmail, userType);
     await this.saveRefreshToken(refreshToken, userId, userType);
+
+    const institucionVerificada = perfilRow?.id_institucion
+      ? Number(perfilRow.institucion_verificada) === 1
+      : false;
 
     return {
       accessToken,
@@ -584,9 +737,17 @@ const authService = {
       user: {
         id: userId,
         email: verifiedEmail,
-        name: verifiedName,
+        name: perfilRow?.nombre || verifiedName,
+        nombre: perfilRow?.nombre || verifiedName,
+        foto: perfilRow?.foto || null,
         role: userType,
         email_verified: true,
+        id_ciudad: user.id_ciudad || null,
+        id_institucion: perfilRow?.id_institucion || null,
+        institucion_verificada: institucionVerificada,
+        institucion_status: perfilRow?.institucion_status || null,
+        motivo_rechazo: perfilRow?.motivo_rechazo || null,
+        fecha_rechazo: perfilRow?.fecha_rechazo || null,
       }
     };
   },
@@ -648,7 +809,7 @@ const authService = {
       const newAccessToken = jwt.sign(
         { id: user.id, email: user.email, role: normalizeRole(roleActual) },
         process.env.JWT_SECRET,
-        { expiresIn: '15m' }
+        { expiresIn: ACCESS_TOKEN_EXPIRATION }
       );
       return newAccessToken;
     } catch (err) {

@@ -4,13 +4,17 @@ const dotenv = require('dotenv');
 const { verifyToken, requireAdmin, requireRole } = require('./middlewares/authMiddleware');
 const { ROLES } = require('./constants/roles');
 const { errorHandler, notFoundHandler } = require('./middlewares/errorHandler');
+const { buildCorsOptions, securityHeaders } = require('./middlewares/securityMiddleware');
 
 dotenv.config({ quiet: true });
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use(securityHeaders);
+app.use(cors(buildCorsOptions()));
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/', (req, res) => {
   res.send('API ReportARG funcionando. Documentación: /api/docs');

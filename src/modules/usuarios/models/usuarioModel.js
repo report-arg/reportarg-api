@@ -28,7 +28,7 @@ const UserModel = {
     const [result] = await executor.query(
       `INSERT INTO usuarios (email, password, email_verified, verification_code, verification_expires, auth_provider, activo, id_ciudad, tipo_usuario)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [email, password, email_verified ? 1 : 0, verification_code, verification_expires, auth_provider || 'local', activo ? 1 : 0, id_ciudad || null, tipo_usuario || 'usuario']
+      [email, password, email_verified ? 1 : 0, verification_code, verification_expires, auth_provider || 'local', activo ? 1 : 0, id_ciudad || null, tipo_usuario || 'ciudadano']
     );
     return result.insertId;
   },
@@ -48,6 +48,15 @@ const UserModel = {
     await db.query(
       `UPDATE usuarios SET email_verified = ?, auth_provider = COALESCE(auth_provider, ?) WHERE id_usuario = ?`,
       [email_verified ? 1 : 0, auth_provider, userId]
+    );
+  },
+
+  async claimUnverifiedSocialAuth(userId, { password, auth_provider }) {
+    await db.query(
+      `UPDATE usuarios
+       SET password = ?, email_verified = 1, verification_code = NULL, verification_expires = NULL, auth_provider = ?
+       WHERE id_usuario = ?`,
+      [password, auth_provider, userId]
     );
   },
 
@@ -263,16 +272,6 @@ const UserModel = {
   },
 
   // Crear usuario simple
-  async create({ email, password, rol, estado, id_ciudad = null }) {
-    const bcrypt = require('bcryptjs');
-    const hash = await bcrypt.hash(password, 10);
-    const [result] = await db.query(`
-      INSERT INTO usuarios (email, password, tipo_usuario, activo, id_ciudad)
-      VALUES (?, ?, ?, ?, ?)
-    `, [email, hash, rol.toLowerCase(), estado === 'activo' ? 1 : 0, id_ciudad]);
-    return result.insertId;
-  },
-
   // Actualizar datos de perfil (nombre y foto) según el rol sin exponer SQL en el controlador
   async updateProfileData(userId, rol, { nombre, foto, usuarioActual }) {
     if (rol === 'institucion') {
@@ -334,12 +333,12 @@ const UserModel = {
     return this.setEstado(id, false);
   },
 
-  // Stats para el dashboard
+  // Stats para el dashboard (excluye borradores de registro con email sin verificar)
   async getStats() {
-    const [[total]]      = await db.query(`SELECT COUNT(*) AS total FROM usuarios`);
-    const [[activos]]    = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE activo = 1`);
-    const [[inactivos]]  = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE activo = 0`);
-    const [[admins]]     = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE tipo_usuario = 'admin'`);
+    const [[total]]      = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1`);
+    const [[activos]]    = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND activo = 1`);
+    const [[inactivos]]  = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND activo = 0`);
+    const [[admins]]     = await db.query(`SELECT COUNT(*) AS total FROM usuarios WHERE COALESCE(email_verified, 1) = 1 AND tipo_usuario = 'admin'`);
     return {
       total:      total.total,
       activos:    activos.total,
