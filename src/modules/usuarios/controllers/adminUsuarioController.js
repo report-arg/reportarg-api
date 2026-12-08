@@ -383,6 +383,20 @@ const userController = {
       const usuarioActual = await UserModel.getById(id);
       if (!usuarioActual) return res.status(404).json({ ok: false, mensaje: 'Usuario no encontrado' });
 
+      // El correo identifica la cuenta y no puede modificarse a través de la
+      // actualización ordinaria del perfil. Un cambio legítimo requiere
+      // verificar primero la titularidad del correo nuevo.
+      if (
+        email !== undefined &&
+        limpiarTexto(email).toLowerCase() !== String(usuarioActual.email || '').trim().toLowerCase()
+      ) {
+        return res.status(403).json({
+          ok: false,
+          codigo: 'EMAIL_REQUIERE_VERIFICACION',
+          mensaje: 'El correo electrónico solo puede modificarse mediante verificación.',
+        });
+      }
+
       const esInstitucion = usuarioActual.rol === ROLES.INSTITUCION;
       const ciudadActual = usuarioActual.ciudad_declarada || usuarioActual.ciudad || null;
       const provinciaActual = usuarioActual.provincia_declarada || usuarioActual.provincia || null;
@@ -409,7 +423,7 @@ const userController = {
       const datosPerfil = {
         nombre: limpiarTexto(nombre),
         apellido: limpiarTexto(apellido),
-        email: limpiarTexto(email),
+        email: usuarioActual.email,
         provincia: provinciaActual || limpiarTexto(provincia),
         ciudad: ciudadActual || limpiarTexto(ciudad),
         zona: limpiarTexto(zona),
