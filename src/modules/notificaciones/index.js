@@ -4,5 +4,6 @@ module.exports = {
   NotificacionModel: require('./notificacionModel'),
   NotificacionService: require('./notificacionService'),
   constants: require('./notificaciones.constants'),
+  registry: require('./notificaciones.registry'),
+  sseManager: require('./sseManager'),
 };
-

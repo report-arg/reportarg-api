@@ -2,6 +2,9 @@ const express = require('express');
 const router = express.Router();
 const ctrl = require('./notificacionController');
 
+// Stream SSE en tiempo real para notificaciones del usuario autenticado
+router.get('/stream', ctrl.stream);
+
 // Obtener notificaciones del usuario autenticado
 router.get('/', ctrl.listar);
 

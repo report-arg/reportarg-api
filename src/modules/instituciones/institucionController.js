@@ -1,6 +1,7 @@
 const InstitutionModel = require('./institucionModel');
 const emailService     = require('../../services/emailService');
 const cityService      = require('../../services/ciudadService');
+const NotificationService = require('../notificaciones/notificacionService');
 
 const institutionController = {
 
@@ -115,6 +116,14 @@ const institutionController = {
         console.error('Error enviando email de aprobación:', emailErr.message);
       }
 
+      // Notificación in-app a la institución aprobada
+      await NotificationService.notificarInstitucionVerificada({
+        idInstitucion: institucion.id_institucion || Number(req.params.id),
+        idUsuarioInstitucion: institucion.id_usuario || null,
+        nombreInstitucion: institucion.nombre,
+        actorId: req.user?.id || null,
+      });
+
       res.json({
         ok: true,
         mensaje: ciudadActivada
@@ -164,6 +173,15 @@ const institutionController = {
       } catch (emailErr) {
         console.error('Error enviando email de rechazo:', emailErr.message);
       }
+
+      // Notificación in-app a la institución rechazada incluyendo el motivo
+      await NotificationService.notificarInstitucionRechazada({
+        idInstitucion: institucion.id_institucion || Number(req.params.id),
+        idUsuarioInstitucion: institucion.id_usuario || null,
+        nombreInstitucion: institucion.nombre,
+        motivo: motivoLimpio,
+        actorId: req.user?.id || null,
+      });
 
       res.json({ ok: true, mensaje: 'Institución rechazada correctamente' });
     } catch (err) {

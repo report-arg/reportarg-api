@@ -7,6 +7,7 @@ const UserModel = require('../models/usuarioModel');
 const RefreshTokenModel = require('../models/refreshTokenModel');
 const CiudadanoModel = require('../models/ciudadanoModel');
 const InstitutionModel = require('../../instituciones/institucionModel');
+const NotificationService = require('../../notificaciones/notificacionService');
 const db = require('../../../config/db'); // Solo para connection.beginTransaction
 const { ROLES, normalizeRole, getCanonicalRole } = require('../../../constants/roles');
 const { BUSINESS_RULES } = require('../../../constants/businessRules');
@@ -488,6 +489,23 @@ const authService = {
       verification_code: null,
       verification_expires: null
     });
+
+    // Si corresponde a una institución, notificar a los administradores activos que hay una solicitud pendiente
+    try {
+      const [instRows] = await db.query(
+        'SELECT id_institucion, nombre, ciudad FROM instituciones WHERE id_usuario = ? LIMIT 1',
+        [userId]
+      );
+      const inst = instRows?.[0];
+      if (inst) {
+        await NotificationService.notificarInstitucionRegistrada({
+          idInstitucion: inst.id_institucion,
+          nombreInstitucion: inst.nombre,
+          ciudadNombre: inst.ciudad,
+          actorId: userId,
+        });
+      }
+    } catch (_) {}
   },
 
   async resendCode(email) {
@@ -993,7 +1011,7 @@ const authService = {
       throwError(400, 'El nombre de la institución es obligatorio para actualizar la solicitud');
     }
 
-    return await InstitutionModel.reenviarSolicitudPorUsuario(userId, {
+    const resultado = await InstitutionModel.reenviarSolicitudPorUsuario(userId, {
       nombre,
       tipo,
       cuit,
@@ -1002,6 +1020,15 @@ const authService = {
       direccion,
       zona,
     });
+
+    await NotificationService.notificarInstitucionRegistrada({
+      idInstitucion: resultado?.id_institucion || null,
+      nombreInstitucion: nombre,
+      ciudadNombre: resultado?.ciudad || null,
+      actorId: userId,
+    });
+
+    return resultado;
   },
 
   async convertirInstitucionACiudadano(userId, email, role, institucionVerificada, payload) {

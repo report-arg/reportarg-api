@@ -1,6 +1,29 @@
 const NotificationModel = require('./notificacionModel');
+const { resolveNotificationTargetPath } = require('./notificaciones.registry');
+const sseManager = require('./sseManager');
 
 const notificationController = {
+  /**
+   * Abre un stream Server-Sent Events (SSE) para el usuario autenticado.
+   */
+  async stream(req, res, next) {
+    try {
+      const idUsuario = req.user?.id;
+      if (!idUsuario) {
+        return res.status(401).json({ ok: false, mensaje: 'Usuario no autenticado' });
+      }
+
+      sseManager.addClient(idUsuario, res);
+
+      // Enviar conteo inicial inmediatamente tras conectar
+      NotificationModel.countNoLeidas(idUsuario)
+        .then((count) => sseManager.emitUnreadCount(idUsuario, count))
+        .catch(() => {});
+    } catch (err) {
+      next(err);
+    }
+  },
+
   /**
    * Lista las notificaciones del usuario autenticado (derivado de req.user.id).
    */
@@ -22,22 +45,42 @@ const notificationController = {
       });
 
       const noLeidas = await NotificationModel.countNoLeidas(idUsuario);
+      const role = req.user?.role || 'ciudadano';
 
-      const data = notifs.map(n => ({
-        id: n.id || n.id_notificacion,
-        id_notificacion: n.id_notificacion || n.id,
-        tipo: n.tipo || 'CLAIM_STATUS_CHANGED',
-        titulo: n.titulo || 'Notificación',
-        mensaje: n.mensaje,
-        sub: n.mensaje || (n.reclamo_titulo ? `Reclamo: ${n.reclamo_titulo}` : ''),
-        id_reclamo: n.id_reclamo || null,
-        reclamo_titulo: n.reclamo_titulo || null,
-        tiempo: tiempoRelativo(n.fecha || n.fecha_creacion),
-        fecha: n.fecha || n.fecha_creacion,
-        fecha_creacion: n.fecha_creacion || n.fecha,
-        fecha_lectura: n.fecha_lectura || null,
-        leida: Boolean(n.leida),
-      }));
+      const data = notifs.map((n) => {
+        const isRevoked = n.status === 'REVOKED' || Boolean(n.is_stale) || n.recursoDisponible === false;
+        const fechaRef = isRevoked
+          ? (n.metadata?.firstCreatedAt || n.fecha_creacion || n.fecha)
+          : (n.metadata?.lastRollupAt || n.fecha_modificacion || n.fecha_creacion || n.fecha);
+
+        return {
+          id: n.id || n.id_notificacion,
+          id_notificacion: n.id_notificacion || n.id,
+          id_actor: n.id_actor || null,
+          tipo: n.tipo || 'CLAIM_STATUS_CHANGED',
+          titulo: n.titulo || 'Notificación',
+          mensaje: n.mensaje,
+          sub: n.mensaje || (n.reclamo_titulo ? `Reclamo: ${n.reclamo_titulo}` : ''),
+          id_reclamo: n.id_reclamo || null,
+          reclamo_titulo: n.reclamo_titulo || null,
+          id_institucion: n.id_institucion || null,
+          institucion_nombre: n.institucion_nombre || null,
+          group_key: n.group_key || null,
+          status: n.status || 'ACTIVE',
+          is_stale: Boolean(n.is_stale),
+          stale_reason: n.stale_reason || null,
+          recursoDisponible: !isRevoked,
+          rollup: n.rollup || null,
+          metadata: n.metadata || null,
+          targetPath: isRevoked ? null : resolveNotificationTargetPath(n, role),
+          tiempo: tiempoRelativo(fechaRef),
+          fecha: fechaRef,
+          fecha_creacion: n.fecha_creacion || n.fecha,
+          fecha_modificacion: n.fecha_modificacion || n.fecha_creacion || n.fecha,
+          fecha_lectura: n.fecha_lectura || null,
+          leida: Boolean(n.leida),
+        };
+      });
 
       res.json({
         ok: true,
@@ -88,6 +131,10 @@ const notificationController = {
         });
       }
 
+      NotificationModel.countNoLeidas(idUsuario)
+        .then((count) => sseManager.emitUnreadCount(idUsuario, count))
+        .catch(() => {});
+
       res.json({ ok: true, mensaje: 'Notificación marcada como leída' });
     } catch (err) {
       next(err);
@@ -105,6 +152,8 @@ const notificationController = {
       }
 
       const affected = await NotificationModel.marcarTodasLeidas(idUsuario);
+      sseManager.emitUnreadCount(idUsuario, 0);
+
       res.json({
         ok: true,
         mensaje: 'Todas las notificaciones fueron marcadas como leídas',
