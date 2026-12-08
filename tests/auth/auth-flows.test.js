@@ -14,6 +14,7 @@ jest.mock('../../src/services/ciudadService', () => ({
   existsCity: jest.fn(),
 }));
 
+const jwt = require('jsonwebtoken');
 const db = require('../../src/config/db');
 const emailService = require('../../src/services/emailService');
 const cityService = require('../../src/services/ciudadService');
@@ -104,9 +105,28 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       expect(res.body.error).toMatch(/mayúscula|número/i);
     });
 
+    test('rechaza registro si el CUIT ya está registrado en otra institución activa (409)', async () => {
+      db.query
+        .mockResolvedValueOnce([[]]) // findUserByEmail -> no existe
+        .mockResolvedValueOnce([[{ id_institucion: 5, id_usuario: 99, cuit: '30-50000845-4' }]]); // findByCuit -> existe
+
+      const req = { body: validBody };
+      const res = createMockRes();
+      const next = jest.fn();
+
+      await authController.registerInstitution(req, res, next);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body.codigo).toBe('CUIT_DUPLICADO');
+      expect(res.body.error).toMatch(/ya existe una institución registrada con ese CUIT/i);
+      expect(db.getConnection).not.toHaveBeenCalled();
+    });
+
     test('registra institución exitosamente en transacción y envía código OTP antes del commit (201)', async () => {
       const conn = createMockConnection();
-      db.query.mockResolvedValueOnce([[]]); // findUserByEmail -> no existe
+      db.query
+        .mockResolvedValueOnce([[]]) // findUserByEmail -> no existe
+        .mockResolvedValueOnce([[]]); // findByCuit -> no existe
       db.getConnection.mockResolvedValueOnce(conn);
       cityService.findOrCreateCity.mockResolvedValueOnce({
         id_ciudad: 7,
@@ -136,7 +156,9 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
 
     test('hace rollback limpio si falla el envío SMTP del código OTP', async () => {
       const conn = createMockConnection();
-      db.query.mockResolvedValueOnce([[]]);
+      db.query
+        .mockResolvedValueOnce([[]]) // findUserByEmail
+        .mockResolvedValueOnce([[]]); // findByCuit
       db.getConnection.mockResolvedValueOnce(conn);
       cityService.findOrCreateCity.mockResolvedValueOnce({
         id_ciudad: 7,
@@ -162,12 +184,14 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       const conn = createMockConnection();
       // Simula que el UPDATE WHERE id_usuario = ? AND email_verified = 0 AND activo = 1 afectó 0 filas
       conn.query.mockResolvedValueOnce([{ affectedRows: 0 }]);
-      db.query.mockResolvedValueOnce([[{
-        id_usuario: 77,
-        email: 'institucion@municipio.gob.ar',
-        activo: 1,
-        email_verified: 0,
-      }]]);
+      db.query
+        .mockResolvedValueOnce([[{
+          id_usuario: 77,
+          email: 'institucion@municipio.gob.ar',
+          activo: 1,
+          email_verified: 0,
+        }]])
+        .mockResolvedValueOnce([[]]); // findByCuit -> no duplicado en otra cuenta
       db.getConnection.mockResolvedValueOnce(conn);
       cityService.findOrCreateCity.mockResolvedValueOnce({
         id_ciudad: 7,
@@ -409,6 +433,71 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       expect(resBlocked.statusCode).toBe(429);
       expect(resBlocked.body.codigo).toBe('RATE_LIMIT_EXCEEDED');
       expect(Number(resBlocked.headers['Retry-After'])).toBeGreaterThanOrEqual(1);
+    });
+  });
+
+  describe('refreshToken y vigencia de sesión (ADMIN-01)', () => {
+    test('permite renovar accessToken (24h) a una institución pendiente de verificación', async () => {
+      const validRefresh = jwt.sign(
+        { id: 60, email: 'pendiente@muni.gob.ar', role: 'institucion' },
+        process.env.JWT_REFRESH_SECRET,
+        { expiresIn: '7d' }
+      );
+
+      db.query
+        .mockResolvedValueOnce([[{
+          id: 9,
+          token: validRefresh,
+          id_usuario: 60,
+          expires_at: new Date(Date.now() + 86400000),
+        }]])
+        .mockResolvedValueOnce([[{
+          activo: 1,
+          tipo_usuario: 'institucion',
+          id_institucion: 33,
+          institucion_verificada: 0,
+          institucion_status: 'pending',
+          fecha_rechazo: null,
+        }]]);
+
+      const newAccess = await authService.refreshToken(validRefresh);
+      const decoded = jwt.decode(newAccess);
+
+      expect(newAccess).toBeDefined();
+      expect(decoded.role).toBe('institucion');
+      expect(decoded.exp - decoded.iat).toBe(24 * 60 * 60);
+    });
+
+    test('inhabilita cuenta y revoca sesión si la institución rechazada superó la ventana de 7 días (403)', async () => {
+      const validRefresh = jwt.sign(
+        { id: 61, email: 'vencida@muni.gob.ar', role: 'institucion' },
+        process.env.JWT_REFRESH_SECRET,
+        { expiresIn: '7d' }
+      );
+      const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+
+      db.query
+        .mockResolvedValueOnce([[{
+          id: 10,
+          token: validRefresh,
+          id_usuario: 61,
+          expires_at: new Date(Date.now() + 86400000),
+        }]])
+        .mockResolvedValueOnce([[{
+          activo: 1,
+          tipo_usuario: 'institucion',
+          id_institucion: 34,
+          institucion_verificada: 0,
+          institucion_status: 'rejected',
+          fecha_rechazo: eightDaysAgo,
+        }]])
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // UserModel.setEstado(61, false)
+        .mockResolvedValueOnce([{ affectedRows: 1 }]); // RefreshTokenModel.deleteByUserId(61)
+
+      await expect(authService.refreshToken(validRefresh)).rejects.toMatchObject({
+        status: 403,
+        codigo: 'CUENTA_DESHABILITADA',
+      });
     });
   });
 });

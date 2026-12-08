@@ -1,6 +1,7 @@
 const FeedModel    = require('./feedModel');
 const CategoryModel = require('../categorias/categoriaModel');
 const cityService  = require('../../services/ciudadService');
+const { ROLES }    = require('../../constants/roles');
 
 const feedController = {
 
@@ -15,7 +16,7 @@ const feedController = {
       let idCiudad = req.user?.id_ciudad || null;
       const idUsuarioActual = req.user?.id || null;
 
-      if (req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
+      if (req.user?.role !== ROLES.INSTITUCION && req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
         const queryCiudadId = Number(req.query.id_ciudad);
         if (!Number.isSafeInteger(queryCiudadId) || queryCiudadId <= 0) {
           return res.status(400).json({ ok: false, mensaje: 'ID de ciudad inválido.' });
@@ -67,7 +68,7 @@ const feedController = {
   async getTendencias(req, res, next) {
     try {
       let idCiudad = req.user?.id_ciudad || null;
-      if (req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
+      if (req.user?.role !== ROLES.INSTITUCION && req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
         const queryCiudadId = Number(req.query.id_ciudad);
         if (!Number.isSafeInteger(queryCiudadId) || queryCiudadId <= 0) {
           return res.status(400).json({ ok: false, mensaje: 'ID de ciudad inválido.' });

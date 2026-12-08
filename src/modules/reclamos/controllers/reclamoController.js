@@ -115,7 +115,7 @@ const reclamoController = {
       let id_ciudad = req.user?.id_ciudad;
       const id_usuario = req.user?.id;
 
-      if (req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
+      if (req.user?.role !== ROLES.INSTITUCION && req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
         const queryCiudadId = Number(req.query.id_ciudad);
         if (!Number.isSafeInteger(queryCiudadId) || queryCiudadId <= 0) {
           return res.status(400).json({ ok: false, mensaje: 'ID de ciudad inválido.' });
@@ -264,7 +264,7 @@ const reclamoController = {
   async reclamosParaMapa(req, res, next) {
     try {
       let id_ciudad = req.user?.id_ciudad;
-      if (req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
+      if (req.user?.role !== ROLES.INSTITUCION && req.query.id_ciudad !== undefined && req.query.id_ciudad !== '') {
         const queryCiudadId = Number(req.query.id_ciudad);
         if (!Number.isSafeInteger(queryCiudadId) || queryCiudadId <= 0) {
           return res.status(400).json({ ok: false, mensaje: 'ID de ciudad inválido.' });

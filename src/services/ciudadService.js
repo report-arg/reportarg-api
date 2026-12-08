@@ -1,6 +1,7 @@
 const path = require('path');
 const db = require('../config/db');
 const AuditoriaModel = require('../modules/admin/auditoriaModel');
+const SolicitudActivacionModel = require('../modules/admin/solicitudActivacionModel');
 
 // Fallback robusto en memoria con el dataset completo INDEC/Georef cargado
 const normalizeSearchKey = (value) =>
@@ -443,10 +444,52 @@ const cityService = {
       elegiblesPorCiudad = new Map();
     }
 
+    let solicitudesPendientesPorCiudad = new Map();
+    let postulantesPrincipalSet = new Set();
+    try {
+      const [solRows] = await db.query(
+        `SELECT
+           COALESCE(s.id_ciudad, ci.id_ciudad) AS id_ciudad,
+           s.id_institucion,
+           s.postula_principal
+         FROM solicitudes_activacion_ciudad s
+         LEFT JOIN ciudades ci ON (
+           ci.id_ciudad = s.id_ciudad
+           OR (
+             s.id_ciudad IS NULL
+             AND LOWER(TRIM(ci.nombre)) = LOWER(TRIM(s.nombre_ciudad))
+             AND LOWER(TRIM(ci.provincia)) = LOWER(TRIM(s.provincia))
+           )
+         )
+         WHERE s.estado = 'pendiente'`
+      );
+      for (const sol of Array.isArray(solRows) ? solRows : []) {
+        if (sol.id_ciudad) {
+          const cid = Number(sol.id_ciudad);
+          solicitudesPendientesPorCiudad.set(cid, (solicitudesPendientesPorCiudad.get(cid) || 0) + 1);
+        }
+        if (Number(sol.postula_principal) === 1 && sol.id_institucion) {
+          postulantesPrincipalSet.add(Number(sol.id_institucion));
+        }
+      }
+    } catch (_) {
+      solicitudesPendientesPorCiudad = new Map();
+      postulantesPrincipalSet = new Set();
+    }
+
     const todas = (Array.isArray(rows) ? rows : []).map((r) => {
       const idCiudad = Number(r.id_ciudad || r.id);
       const esActiva = Number(r.activa) === 1;
-      const elegibles = elegiblesPorCiudad.get(idCiudad) || [];
+      const elegibles = (elegiblesPorCiudad.get(idCiudad) || []).map((inst) => ({
+        ...inst,
+        postula_principal: postulantesPrincipalSet.has(Number(inst.id)),
+      }));
+      elegibles.sort(
+        (a, b) =>
+          Number(Boolean(b.postula_principal)) - Number(Boolean(a.postula_principal)) ||
+          Number(b.es_principal || 0) - Number(a.es_principal || 0) ||
+          String(a.nombre || '').localeCompare(String(b.nombre || ''))
+      );
       const idPrincipal = r.id_institucion_principal ? Number(r.id_institucion_principal) : null;
 
       return {
@@ -465,6 +508,7 @@ const cityService = {
         ciudadanos_total: Number(r.ciudadanos_total || 0),
         reclamos_total: Number(r.reclamos_total || 0),
         reclamos_abiertos: Number(r.reclamos_abiertos || 0),
+        solicitudes_pendientes: solicitudesPendientesPorCiudad.get(idCiudad) || 0,
         instituciones_elegibles: elegibles,
       };
     });
@@ -663,7 +707,7 @@ const cityService = {
 
           await connection.query(`UPDATE instituciones SET es_principal = 0 WHERE id_ciudad = ?`, [idNum]);
           await connection.query(
-            `UPDATE instituciones SET es_principal = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
+            `UPDATE instituciones SET es_principal = 1, puede_gestionar_reclamos = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
             [idInstNum, idNum]
           );
         }
@@ -718,6 +762,17 @@ const cityService = {
               id_institucion_principal: principal.id_institucion,
               institucion_principal_nombre: principal.nombre,
             },
+          },
+          connection
+        );
+
+        // Marcar como aprobadas las solicitudes de activación pendientes para esta ciudad
+        await SolicitudActivacionModel.aprobarPendientesDeCiudad(
+          {
+            idCiudad: idNum,
+            nombreCiudad: ciudad.nombre,
+            provincia: ciudad.provincia,
+            idAdmin,
           },
           connection
         );

@@ -387,31 +387,31 @@ const userController = {
       const ciudadActual = usuarioActual.ciudad_declarada || usuarioActual.ciudad || null;
       const provinciaActual = usuarioActual.provincia_declarada || usuarioActual.provincia || null;
 
-      if (!esInstitucion) {
-        const intentoCambioCiudad =
-          ciudad !== undefined &&
-          ciudadActual &&
-          limpiarTexto(ciudad).toLowerCase() !== String(ciudadActual).trim().toLowerCase();
-        const intentoCambioProvincia =
-          provincia !== undefined &&
-          provinciaActual &&
-          limpiarTexto(provincia).toLowerCase() !== String(provinciaActual).trim().toLowerCase();
+      const intentoCambioCiudad =
+        ciudad !== undefined &&
+        ciudadActual &&
+        limpiarTexto(ciudad).toLowerCase() !== String(ciudadActual).trim().toLowerCase();
+      const intentoCambioProvincia =
+        provincia !== undefined &&
+        provinciaActual &&
+        limpiarTexto(provincia).toLowerCase() !== String(provinciaActual).trim().toLowerCase();
 
-        if (intentoCambioCiudad || intentoCambioProvincia) {
-          return res.status(400).json({
-            ok: false,
-            codigo: 'RESIDENCIA_NO_EDITABLE',
-            mensaje: 'No está permitido modificar la ciudad ni la provincia de residencia desde el perfil.',
-          });
-        }
+      if (intentoCambioCiudad || intentoCambioProvincia) {
+        return res.status(400).json({
+          ok: false,
+          codigo: 'RESIDENCIA_NO_EDITABLE',
+          mensaje: esInstitucion
+            ? 'No está permitido modificar la ciudad ni la provincia operativa de la institución desde el perfil.'
+            : 'No está permitido modificar la ciudad ni la provincia de residencia desde el perfil.',
+        });
       }
 
       const datosPerfil = {
         nombre: limpiarTexto(nombre),
         apellido: limpiarTexto(apellido),
         email: limpiarTexto(email),
-        provincia: esInstitucion ? limpiarTexto(provincia) : provinciaActual,
-        ciudad: esInstitucion ? limpiarTexto(ciudad) : ciudadActual,
+        provincia: provinciaActual || limpiarTexto(provincia),
+        ciudad: ciudadActual || limpiarTexto(ciudad),
         zona: limpiarTexto(zona),
         telefono: limpiarTexto(telefono),
         direccion: limpiarTexto(direccion),

@@ -5,6 +5,8 @@ module.exports = {
   uploadRoutes: require('./uploadRoutes'),
   ciudadController: require('./ciudadController'),
   ciudadRoutes: require('./ciudadRoutes'),
+  solicitudActivacionModel: require('./solicitudActivacionModel'),
+  solicitudActivacionController: require('./solicitudActivacionController'),
   auditoriaModel: require('./auditoriaModel'),
   auditoriaController: require('./auditoriaController'),
   auditoriaRoutes: require('./auditoriaRoutes'),
