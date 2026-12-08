@@ -234,8 +234,8 @@ const UserModel = {
       await connection.beginTransaction();
 
       const [result] = await connection.query(`
-        INSERT INTO usuarios (email, password, tipo_usuario, activo, id_ciudad)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO usuarios (email, password, tipo_usuario, activo, email_verified, id_ciudad)
+        VALUES (?, ?, ?, ?, 1, ?)
       `, [email, hash, rol.toLowerCase(), estado === 'activo' ? 1 : 0, id_ciudad]);
       const newUserId = result.insertId;
 

@@ -712,7 +712,7 @@ const cityService = {
             entidadId: idNum,
             accion: 'ACTIVAR_CIUDAD',
             motivo: motivoLimpio,
-            datosAnteriores: { activa: Number(ciudad.activa) },
+            datosPrevios: { activa: Number(ciudad.activa) },
             datosNuevos: {
               activa: 1,
               id_institucion_principal: principal.id_institucion,
@@ -743,7 +743,7 @@ const cityService = {
             entidadId: idNum,
             accion: 'DESACTIVAR_CIUDAD',
             motivo: motivoLimpio,
-            datosAnteriores: { activa: Number(ciudad.activa) },
+            datosPrevios: { activa: Number(ciudad.activa) },
             datosNuevos: { activa: 0 },
           },
           connection
@@ -850,7 +850,7 @@ const cityService = {
           entidadTipo: 'ciudad',
           entidadId: idCiudadNum,
           accion: 'DESIGNAR_INSTITUCION_PRINCIPAL',
-          datosAnteriores: prevPrincipal
+          datosPrevios: prevPrincipal
             ? { id_institucion: prevPrincipal.id_institucion, nombre: prevPrincipal.nombre }
             : null,
           datosNuevos: {

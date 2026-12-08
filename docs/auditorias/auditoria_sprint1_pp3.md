@@ -1,25 +1,26 @@
 # Auditoría Técnica y de Seguridad — Sprint 1: Inicio de Sesión y Gestión de Usuarios (ReportARG)
 
 > [!NOTE]
-> **Alcance de la revisión:** Auditoría de solo lectura (sin modificaciones sobre el repositorio) contrastando el código fuente real de `reportarg-api` y `report-arg` (rama `develop`), los esquemas/migraciones SQL y las especificaciones de [sprint-1-autenticacion-usuarios.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-1-autenticacion-usuarios.md) y [sprint-3-ajustes-seguridad-testing.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-3-ajustes-seguridad-testing.md).
+> **Alcance y última actualización:** Auditoría contrastando el código fuente real de `reportarg-api` y `report-arg` (rama `develop`), los esquemas/migraciones SQL y las especificaciones de [sprint-1-autenticacion-usuarios.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-1-autenticacion-usuarios.md) y [sprint-3-ajustes-seguridad-testing.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-3-ajustes-seguridad-testing.md).
+> **Actualizado el 08/12/2026** tras el merge de `refactor/sprint1-auth-ux` (PR #21 backend y PR #25 frontend) y los fixes de cierre en `develop`. Al final del documento (Sección 5) se detalla claramente **todo lo que falta hacer** para el equipo.
 
 ---
 
 ## Resumen Ejecutivo de Trazabilidad
 
-| HU | Título | Estado Real | Observación Principal |
+| HU | Título | Estado Actual | Observación Principal |
 | :--- | :--- | :--- | :--- |
-| **HU-01** | Selección de tipo de cuenta | **Implementado completo** | Pantalla `/auth` con cards claras, validación y navegación correcta (solo enlaces legales del footer en `#`). |
-| **HU-02** | Registro de ciudadano | **Implementado completo** *(con detalle)* | Flujo completo con Zod y localidades INDEC; enlace roto `/solicitud-activacion` si la ciudad está inactiva. |
-| **HU-03** | Registro de institución | **Con discrepancias** | **Bug visual de layout duplicado** en `InstitucionRegister.jsx` y **sin carga de documentación respaldatoria** ni validación de formato CUIT/teléfono en backend. |
-| **HU-04** | Validaciones del sistema | **Parcial / Incompleto** | Zod solo en 3 formularios; `reset-password` no valida longitud mínima ni en front ni en back; desfasaje de password mínimo (`6` en alta admin vs `8` en login). |
-| **HU-05** | Confirmación por email | **Con discrepancias** | Implementado con **código OTP de 6 dígitos** en `/verify` (no con clic en enlace como dice el CA); `resend-code` sin feedback visual ni cooldown; código muerto `enviarConfirmacion`. |
-| **HU-06** | Verificación de instituciones | **Implementado completo** | Ciclo completo (`pending` → `approved`/`rejected`, auditoría, ventana de 7 días, reenvío, reconversión a ciudadano). Solo revisar guarda en `rechazar` sobre ya verificadas/principales. |
-| **HU-07** | Inicio de sesión con credenciales | **Con discrepancias** | Login, roles y cuenta no verificada funcionan; **no limpia el campo contraseña** al fallar (CA explícito), ignora `callbackUrl` y `?error=SessionExpired`, y no consume `refreshToken`. |
-| **HU-08** | Recuperación de contraseña | **Con discrepancias** | Flujo funcional en `/reset-password`, pero **`forgot-password` revela si el email existe (`404`) o está deshabilitado (`403`)** (rompe requisito de mensaje genérico) y el JWT de reset es reutilizable durante 30 min. |
-| **HU-09** | Gestión de roles y permisos | **Implementado completo** | RBAC real desde BD en `authMiddleware`, `middleware.js` fail-closed, `UsuarioRoleModal` con guardas anti auto-degradación y bloqueo de transiciones con `institucion`. |
-| **HU-10** | Edición de perfil | **Con discrepancias** | **Bug real:** trunca el nombre oficial de instituciones al primer espacio (`split(" ")[0]`); errores del backend se ocultan tras `"Error de conexión"`; longitudes del backend exceden los `VARCHAR` de MySQL; sin marcado visual por campo. |
-| **HU-11** | Eliminación de cuenta | **Parcial / Incompleto** | **Admin:** implementado como baja lógica (`activo = 0`) con modal y sin romper integridad referencial. **Auto-eliminación propia desde `/profile`:** no existe ni en frontend ni en backend. |
+| **HU-01** | Selección de tipo de cuenta | **Resuelto / Completo** | Pantalla `/auth` rediseñada con `PublicNavbar` y `TermsModal` real (sin links `#`). |
+| **HU-02** | Registro de ciudadano | **Resuelto / Completo** | Validaciones unificadas, padrón completo de localidades (`limit=1500` + tildes + retry), envío SMTP antes del `commit` (rollback limpio) y protección TOCTOU en borradores. *(`/solicitud-activacion` se completa al mergear `CITY-05`.)* |
+| **HU-03** | Registro de institución | **Resuelto** *(falta decidir adjunto)* | Layout duplicado corregido, CUIT (módulo 11) + teléfono + contraseña fuerte validados en front y back, y tests agregados. Solo queda definir si se suma carga de documentación respaldatoria o se actualiza el doc. |
+| **HU-04** | Validaciones del sistema | **Resuelto** *(salvo `/profile`)* | Contraseña fuerte (`>= 8`, mayúscula, número) unificada en registros y `reset-password` (Zod + back), y mínimo `8` alineado en alta Admin. Quedan validaciones de `/profile` (ver Sección 5.1). |
+| **HU-05** | Confirmación por email | **Resuelto** *(alinear doc)* | OTP generado con `crypto.randomInt`, bloqueo `429` tras 5 intentos fallidos, feedback + cooldown 60s + `onPaste`, eliminado código muerto `enviarConfirmacion` y tests agregados. Solo falta reflejar OTP en el doc de Sprint 1. |
+| **HU-06** | Verificación de instituciones | **Implementado completo** | Ciclo completo auditado. Solo queda pendiente agregar guarda en `rechazar` sobre instituciones ya verificadas/principales. |
+| **HU-07** | Inicio de sesión con credenciales | **Resuelto** *(salvo OAuth / refresh pendiente)* | Limpia contraseña al fallar, respeta `callbackUrl` y `SessionExpired`, `accessToken` `15m` con auto-refresh server-side, revocación en `signOut`, oculta `refreshToken` del cliente, corta sesiones zombi y muestra errores amigables en español. Quedan ajustes de OAuth Google/Facebook y sesión avanzada (ver Secciones 5.2 y 5.3). |
+| **HU-08** | Recuperación de contraseña | **Resuelto** | Contraseña fuerte en front y back, JWT de un solo uso (`pwdFp`), validación de `activo` y `email_verified`, cero flash inicial. *(En `forgot-password` se decidió mantener respuesta explícita `404`/`403`.)* |
+| **HU-09** | Gestión de roles y permisos | **Implementado completo** | RBAC real desde BD en `authMiddleware`, `middleware.js` fail-closed, `UsuarioRoleModal` con guardas anti auto-degradación. *(Pendiente endurecer `trigger === "update"` de NextAuth — Sección 5.3.)* |
+| **HU-10** | Edición de perfil | **Pendiente** *(ver Sección 5.1)* | Siguen pendientes: bug de truncamiento de nombre institucional, errores silenciados como `"Error de conexión"`, largos `VARCHAR` en backend y marcado por campo. |
+| **HU-11** | Eliminación de cuenta | **Parcial** *(alinear doc)* | Baja lógica desde Panel Admin implementada (`activo = 0`) con modal y auditoría. Auto-eliminación propia desde `/profile` no implementada (aclarar alcance en doc). |
 
 ---
 
@@ -230,17 +231,17 @@ Archivos revisados: [bdreportarg.sql](file:///c:/Users/usuario/Desktop/reportARG
 * **Secretos y Fail-Closed en Frontend:** `NEXTAUTH_SECRET` sin fallback hardcodeado en [route.js:150](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/api/auth/%5B...nextauth%5D/route.js#L150) y respuesta `500` fail-closed en producción en [middleware.js:6-17](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/middleware.js#L6-L17). Validado por [tests/security.test.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/tests/security.test.js).
 * **Login social validado server-side:** [authService.js:495-592](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L495-L592) verifica los tokens directamente contra Google (`tokeninfo`/`userinfo` + `aud` + `email_verified`) y Facebook, rechaza suplantación de email (`401`) y no reactiva cuentas deshabilitadas (`403`).
 
-### 3.2 Deuda técnica de seguridad aún pendiente
-1. **Sin Rate Limiting** en ningún endpoint público de autenticación (`/login`, `/register-*`, `/verify-email` vulnerable a fuerza bruta sobre OTP de 6 dígitos, `/resend-code`, `/forgot-password`, `/reset-password`).
-2. **CORS totalmente abierto:** `app.use(cors())` en [app.js:12](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/app.js#L12) sin lista blanca de orígenes.
-3. **Sin `helmet`:** no está instalado ni configurado en `reportarg-api`, faltan headers de seguridad HTTP (`HSTS`, `X-Content-Type-Options`, `CSP`).
-4. **Enumeración de usuarios:**
-   * `POST /api/auth/forgot-password` retorna `404` / `403` revelando existencia y estado de cuentas.
-   * `POST /api/auth/login` evalúa `activo` y `email_verified` antes de `bcrypt.compare`.
-5. **JWT de `reset-password` reutilizable durante 30 min** (stateless) y **`accessToken` de login con TTL de `7d`** mientras el de `refresh` es de `15m` (en `logout` el `accessToken` de 7 días sigue válido si el usuario permanece `activo = 1`).
-6. **OTP generado con `Math.random()`** en lugar de `crypto.randomInt`.
-7. **Sin sanitización HTML en plantillas de email** (`nombre`, `nombreInstitucion`, `motivo` interpolados directo en HTML en [emailService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/services/emailService.js#L93-L151)) y sin validación de esquema de URL en el campo `foto` de `actualizarPerfil`.
-8. **Homogeneización de respuestas de error:** conviven `{ error }` (en `authController`) y `{ ok: false, mensaje }` (en `adminUsuarioController` y `errorHandler`).
+### 3.2 Estado de la deuda técnica de seguridad (actualizado)
+1. **✅ RESUELTO — Rate Limiting:** Implementado en `securityMiddleware.js` + `authRoutes.js` (20/15 min en `/login` y `/social-login`; 10/15 min en `/register-*`, `/verify-email`, `/resend-code`, `/forgot-password`, `/reset-password`) con `429` + `Retry-After` y `app.set('trust proxy', 1)` en `app.js`.
+2. **✅ RESUELTO — CORS por whitelist:** Reemplazado `cors()` abierto por `buildCorsOptions()` con `ALLOWED_ORIGINS` / `FRONTEND_URL` (más `localhost` en desarrollo).
+3. **✅ RESUELTO — Headers de seguridad HTTP:** Agregado `securityHeaders` en `securityMiddleware.js` + `app.disable('x-powered-by')` + `express.json({ limit: '1mb' })`.
+4. **✅ RESUELTO (parcial por decisión) — Enumeración de usuarios:**
+   * En `POST /api/auth/login`, `bcrypt.compare` ahora se ejecuta **antes** de verificar `activo` / `email_verified`.
+   * En `POST /api/auth/forgot-password` se decidió mantener respuesta explícita `404`/`403` para dar mejor feedback al usuario (evaluar si conviene dejar nota para la defensa).
+5. **✅ RESUELTO — JWT de `reset-password` de un solo uso y TTL alineado:** Reset JWT incorpora `pwdFp` (se invalida al cambiar la contraseña), `accessToken` alineado a `15m` con auto-refresh server-side en NextAuth, revocación en `events.signOut` y `refreshToken` oculto del cliente.
+6. **✅ RESUELTO — OTP seguro:** `generateOTP` migrado a `crypto.randomInt(100000, 1000000)` + bloqueo `429` tras 5 intentos fallidos.
+7. **✅ RESUELTO (parcial) — Sanitización HTML en emails:** `escapeHtml()` agregado en `emailService.js`. *(Queda pendiente validar esquema de URL en `foto` dentro de `actualizarPerfil` — Sección 5.1.)*
+8. **⏳ PENDIENTE — Homogeneización de respuestas de error:** Conviven `{ error }` (en `authController`) y `{ ok: false, mensaje }` (en `adminUsuarioController` y `errorHandler`). *(En frontend, `getFriendlyAuthErrorMessage` ya normaliza ambos formatos para Auth.)*
 
 ---
 
@@ -253,38 +254,86 @@ Archivos revisados: [bdreportarg.sql](file:///c:/Users/usuario/Desktop/reportARG
 * **Cobertura de tests de seguridad y regresión destacable:** `tests/security/access.test.js`, `tests/security/security-integrity.test.js`, `tests/auth/login.test.js`, `tests/auth/password-reset.test.js`, `tests/admin/admin-users.test.js`, `tests/admin/admin-institutions.test.js` (backend) y `tests/security.test.js`, `tests/admin-regression.test.js`, `tests/admin-modularization.test.js` (frontend, 64/64 tests pasando).
 * **Prevención de IDOR y baja lógica:** identidad tomada siempre del JWT (`req.user.id`), sin `DELETE` físicos de usuarios, preservando historial y relaciones.
 
-### 4.2 Bugs reales que conviene corregir ANTES de rendir (priorizados)
+### 4.2 Seguimiento de bugs priorizados (Resueltos vs Pendientes)
 
-| Prioridad | Bug | Ubicación | Impacto en una demo de PP3 |
-| :---: | :--- | :--- | :--- |
-| **P0 (Crítico)** | **Alta de usuario desde Admin crea cuenta con `email_verified = 0`** | [usuarioModel.js:227-230](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/models/usuarioModel.js#L227-L230) y [L269-L272](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/models/usuarioModel.js#L269-L272) | Creás un usuario en `/admin/users/new`, desaparece del listado y no puede iniciar sesión. |
-| **P0 (Crítico)** | **Edición de perfil trunca el nombre oficial de instituciones** | [profile/page.js:81-82](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L81-L82) y [L177-L178](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L177-L178) | Si editás el perfil de `"Municipalidad de Viale"`, lo guarda como `"Municipalidad"`. |
-| **P0 (Crítico)** | **Layout duplicado y subtítulo erróneo en Registro de Institución** | [InstitucionRegister.jsx:71, 144-183](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/InstitucionRegister.jsx#L144-L183) | Doble encabezado, doble logo mobile y paso congelado en `1` muy visible en demo. |
-| **P1 (Alto)** | **Validación faltante de contraseña en `reset-password` (front + back)** | [ResetPassword.jsx:43-46](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/ResetPassword.jsx#L43-L46), [authController.js:35-51](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/authController.js#L35-L51) | Permite restablecer la contraseña a `"1"`. |
-| **P1 (Alto)** | **Desfasaje password mínimo `6` (Admin) vs `8` (Login Zod)** | [UsuarioForm.jsx:102](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/admin/usuarios/UsuarioForm.jsx#L102), [adminUsuarioController.js:84](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/adminUsuarioController.js#L84), [schemas.js:11](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/utils/schemas.js#L11) | Usuario creado por admin con 6–7 caracteres no puede loguearse en el frontend. |
-| **P1 (Alto)** | **Errores del backend silenciados como `"Error de conexión"` en `/profile`** | [profile/page.js:166-167](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L166-L167) y [L210-L211](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L210-L211) | Contraseña actual errónea o email duplicado muestran `"Error de conexión"`. |
-| **P1 (Alto)** | **Enlace 404 a `/solicitud-activacion`** | [VerifyEmail.jsx:127](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/VerifyEmail.jsx#L127), [CiudadanoCiudadPanel.jsx:73](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/ciudadano/CiudadanoCiudadPanel.jsx#L73), [ciudadano/reclamos/nuevo/page.js:264](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/ciudadano/reclamos/nuevo/page.js#L264) | Cualquier clic en ese botón lleva a una página 404. |
-| **P1 (Alto)** | **`forgot-password` expone existencia de emails (`404`/`403`)** | [authService.js:167-168](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L167-L168) | Pregunta clásica de auditoría de seguridad en finales; debe devolver respuesta genérica `200`. |
-| **P2 (Medio)** | **`Login.jsx` no limpia el input `password` tras credenciales incorrectas** | [Login.jsx:47-64](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/Login.jsx#L47-L64) | Incumple explícitamente el CA 2 de HU-07. |
-| **P2 (Medio)** | **Validación de largos de perfil supera `VARCHAR` de MySQL** | [adminUsuarioController.js:15-32](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/adminUsuarioController.js#L15-L32) | Guardar un nombre >50 o teléfono >20 chars lanza `500` de MySQL. |
-| **P2 (Medio)** | **`VerifyEmail.jsx` sin feedback ni cooldown al reenviar código** | [VerifyEmail.jsx:83-91](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/VerifyEmail.jsx#L83-L91) | El usuario hace clic en "Reenviar" y no ve confirmación ni prevención de doble clic. |
-| **P2 (Medio)** | **Commit de registro ejecutado antes del envío SMTP** | [authService.js:285-286](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L285-L286) y [L378-L379](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L378-L379) | Si falla SMTP, devuelve `500` pero el usuario igual quedó guardado en BD. |
-| **P2 (Medio)** | **`accessToken` de `7d` en login vs `15m` en refresh + falta de consumo de refresh token en `apiClient.js`** | [authService.js:143, 651](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L143), [apiClient.js:74-86](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/services/apiClient.js#L74-L86) | Inconsistencia fácil de detectar si un evaluador inspecciona JWTs o el flujo de refresh. |
-| **P2 (Medio)** | **`ciudadService.js` pasa `datosAnteriores` en vez de `datosPrevios` a auditoría** | [ciudadService.js:705, 736](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/services/ciudadService.js#L705) | `admin_auditoria.datos_previos` queda `NULL` al activar/desactivar ciudades. |
+| Prioridad | Bug | Ubicación | Estado |
+| :---: | :--- | :--- | :---: |
+| **P0 (Crítico)** | **Alta de usuario desde Admin crea cuenta con `email_verified = 0`** | [usuarioModel.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/models/usuarioModel.js#L236-L239) | **✅ Resuelto** (`email_verified = 1` en `createWithProfile`; `UserModel.create` eliminado) |
+| **P0 (Crítico)** | **Edición de perfil trunca el nombre oficial de instituciones** | [profile/page.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L81-L82) | **⏳ Pendiente** *(Sección 5.1)* |
+| **P0 (Crítico)** | **Layout duplicado y subtítulo erróneo en Registro de Institución** | [InstitucionRegister.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/InstitucionRegister.jsx) | **✅ Resuelto** |
+| **P1 (Alto)** | **Validación faltante de contraseña en `reset-password` (front + back)** | [ResetPassword.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/ResetPassword.jsx), [authController.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/authController.js#L60-L84) | **✅ Resuelto** |
+| **P1 (Alto)** | **Desfasaje password mínimo `6` (Admin) vs `8` (Login Zod)** | [UsuarioForm.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/admin/usuarios/UsuarioForm.jsx#L100-L105), [adminUsuarioController.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/adminUsuarioController.js#L85-L87) | **✅ Resuelto** (mínimo `8` en front y back) |
+| **P1 (Alto)** | **Errores del backend silenciados como `"Error de conexión"` en `/profile`** | [profile/page.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L166-L167) | **⏳ Pendiente** *(Sección 5.1)* |
+| **P1 (Alto)** | **Enlace 404 a `/solicitud-activacion`** | [VerifyEmail.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/VerifyEmail.jsx) | **🔄 En rama `CITY-05`** *(se resuelve al mergear `feature/CITY-05-solicitud-activacion`)* |
+| **P1 (Alto)** | **`forgot-password` expone existencia de emails (`404`/`403`)** | [authService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L171-L181) | **ℹ️ Decisión explícita** *(se mantuvo `404`/`403` por UX)* |
+| **P2 (Medio)** | **`Login.jsx` no limpia el input `password` tras credenciales incorrectas** | [Login.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/Login.jsx#L116) | **✅ Resuelto** |
+| **P2 (Medio)** | **Validación de largos de perfil supera `VARCHAR` de MySQL** | [adminUsuarioController.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/adminUsuarioController.js#L15-L32) | **⏳ Pendiente** *(Sección 5.1)* |
+| **P2 (Medio)** | **`VerifyEmail.jsx` sin feedback ni cooldown al reenviar código** | [VerifyEmail.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/VerifyEmail.jsx) | **✅ Resuelto** |
+| **P2 (Medio)** | **Commit de registro ejecutado antes del envío SMTP** | [authService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js) | **✅ Resuelto** |
+| **P2 (Medio)** | **`accessToken` de `7d` en login vs `15m` en refresh + falta de consumo de refresh token** | [authService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js), [route.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/api/auth/%5B...nextauth%5D/route.js) | **✅ Resuelto** *(ver nota de instituciones pendientes en Sección 5.3)* |
+| **P2 (Medio)** | **`ciudadService.js` pasa `datosAnteriores` en vez de `datosPrevios` a auditoría** | [ciudadService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/services/ciudadService.js#L715-L853) | **✅ Resuelto** (3 ocurrencias corregidas) |
 
-### 4.3 Código muerto e inconsistencias menores a limpiar antes de rendir
-* **Frontend — archivos con 0 imports (código muerto):**
-  * [CiudadanoDataStep.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/CiudadanoDataStep.jsx)
-  * [CiudadanoLocationStep.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/CiudadanoLocationStep.jsx)
-  * [InstitucionDataStep.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/InstitucionDataStep.jsx)
-  * [InstitucionLocationStep.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/InstitucionLocationStep.jsx)
-  * [src/hooks/useAuth.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/hooks/useAuth.js)
-  * Funciones sin uso en [src/utils/schemas.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/utils/schemas.js#L73-L101) (`validateLoginData`, `validateResetPasswordRequest`, `validateNewPassword`, `validateVerifyEmail`, `hasValidationErrors`).
-* **Backend — código muerto / legacy:**
-  * `emailService.enviarConfirmacion` en [emailService.js:70-91](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/services/emailService.js#L70-L91) (flujo viejo por link en vez de OTP).
-  * Fallback `'usuario'` en [usuarioModel.js:31](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/models/usuarioModel.js#L31) (fuera del ENUM SQL).
-* **Documentación a alinear antes del examen:**
-  * En [sprint-1-autenticacion-usuarios.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-1-autenticacion-usuarios.md): alinear HU-03 (aclarar que no hay subida de documentación adjunta, o implementarla), HU-05 (aclarar que se implementó con **código OTP de 6 dígitos** en `/verify` en lugar de enlace), y HU-11 (reafirmar que corresponde a baja lógica administrativa desde `/admin/users`).
-  * En [sprint-3-ajustes-seguridad-testing.md:65](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-3-ajustes-seguridad-testing.md#L65): actualizar la deuda de "JWT válido 15m tras desactivar usuario" indicando que ya fue resuelta mediante consulta en tiempo real en `authMiddleware.js`.
-* **Default prop menor:** [AppNavbar.jsx:17](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/layout/AppNavbar.jsx#L17) tiene `profileLink = "/perfil"` cuando la ruta real es `/profile`.
-* **Tests faltantes clave del Sprint 1:** no hay tests en backend para `register-institution`, `verify-email`, `resend-code`, `me`, `cambiar-password` ni `logout`, ni tests en frontend para `Login`, `CiudadanoRegister`, `InstitucionRegister`, `VerifyEmail`, `ResetPassword` y `ProfilePage`.
+### 4.3 Estado de limpieza de código muerto e inconsistencias menores
+* **✅ RESUELTO — Frontend (código muerto y CSS):** Eliminados `CiudadanoDataStep.jsx`, `CiudadanoLocationStep.jsx`, `InstitucionDataStep.jsx`, `InstitucionLocationStep.jsx`, `src/hooks/useAuth.js`, `src/app/auth/layout.js`, `reset-password.css`, `login.css`, `institution-register.css`, `authService.getProvincias` y funciones obsoletas de `schemas.js`. Consolidado `auth.css` sin colisiones con `brand.css`.
+* **✅ RESUELTO — Backend (código muerto):** Eliminados `emailService.enviarConfirmacion`, `UserModel.create` y fallback `'usuario'` (reemplazado por `'ciudadano'`).
+* **✅ RESUELTO — Default prop `AppNavbar.jsx`:** Corregido `profileLink = "/profile"` en [AppNavbar.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/layout/AppNavbar.jsx#L17).
+* **✅ RESUELTO — Warning de `next/image` en `/logo.png`:** Ajustadas dimensiones intrínsecas (`1920×1080`) y `style` en `AdminSidebar.jsx`, `AppSidebar.jsx` y `AuthSplitLayout.jsx`.
+* **✅ RESUELTO — Tests de Auth:** Agregados [tests/auth.test.js](file:///c:/Users/usuario/Desktop/reportARG/report-arg/tests/auth.test.js) (frontend) y [tests/auth/auth-flows.test.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/tests/auth/auth-flows.test.js) (backend). *(Quedan pendientes tests de `/profile` y `cambiar-password`.)*
+
+---
+
+## 5. Pendientes para el equipo (Qué falta hacer)
+
+Esta sección concentra todo lo que **todavía queda abierto** para que cada integrante pueda tomar su parte sin pisarse:
+
+### 5.1 Edición de Perfil (`/profile` — HU-10)
+1. **[Crítico — P0] Truncamiento del nombre oficial de instituciones:**
+   * En [profile/page.js:81-82](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L81-L82), para cuentas `institucion` (`u.nombre_ciudadano` es `null`), `nombre` se inicializa con `u.nombre?.split(" ")[0]` y como el input `apellido` está oculto, `"Municipalidad de Viale"` se trunca a `"Municipalidad"` al guardar.
+   * **Qué hacer:** Si el rol es `institucion`, cargar `nombre: u.nombre || ""` completo (sin `split(" ")[0]`) y mantener `apellido: ""`.
+2. **[Alto — P1] Errores del backend silenciados como `"Error de conexión"`:**
+   * En [profile/page.js:166-167](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L166-L167) y [L210-L211](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/profile/page.js#L210-L211), el `catch` ignora `err.response?.data?.mensaje` y siempre muestra `"Error de conexión"` (incluso ante `409` email duplicado o `400` contraseña actual incorrecta).
+   * **Qué hacer:** Usar `getFriendlyAuthErrorMessage(err, "Error al guardar el perfil")` (de `src/utils/authErrorMessages.js`).
+3. **[Medio — P2] Desfasaje de largos `VARCHAR` y validación de URL en `foto`:**
+   * En [adminUsuarioController.js:15-32](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/adminUsuarioController.js#L15-L32), se permiten hasta `100` chars en `nombre`/`apellido`/`tipo`, `25` en `telefono` y `160` en `direccion`, pero MySQL define `VARCHAR(50)`, `VARCHAR(20)` y `VARCHAR(150)` (causando `500 ER_DATA_TOO_LONG`). Además falta validar esquema `http(s)://` o ruta segura en `foto`.
+4. **[Menor] UX / Validaciones visuales y avatar:**
+   * Resaltar errores debajo de cada campo en `/profile` (hoy solo muestra un banner superior).
+   * Evaluar si cambiar `email` desde `/profile` debe requerir re-verificación o dejar documentada la regla actual.
+   * En `AdminNavbar.jsx:341-350`, renderizar la foto de perfil del admin si existe (hoy solo muestra iniciales).
+   * Evaluar si una institución pendiente (`verificada = 0`) debería poder subir avatar en `POST /api/admin/upload/foto`.
+   * Agregar tests de `/profile` y `cambiar-password`.
+
+### 5.2 OAuth Social (Google y Facebook)
+1. **[Crítico — Seguridad] Validar aplicación destino (`aud` / `app_id`) contra Confused Deputy:**
+   * En [authService.js:74-141](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L74-L141):
+     * **Google:** cuando llega un `accessToken` en lugar de un `idToken` JWT, `/userinfo` no devuelve `aud` y se salta el chequeo de `GOOGLE_CLIENT_ID`. Validar con `oauth2.googleapis.com/tokeninfo?access_token=...` para comprobar `aud`/`azp`.
+     * **Facebook:** validar `app_id === FACEBOOK_CLIENT_ID` (vía `graph.facebook.com/app?access_token=...` o `/debug_token`) antes de aceptar el token.
+2. **[Medio — Seguridad] Pre-account takeover residual en `socialLogin`:**
+   * En [authService.js:667-698](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L667-L698): si alguien preregistró un correo ajeno sin verificar vía `register-institution` (o `register-citizen`) y luego el dueño entra con Google/Facebook, hoy rota la contraseña pero conserva `tipo_usuario`/`instituciones`/`ciudadanos` del borrador. Debe resetear en transacción a `tipo_usuario = 'ciudadano'`, `id_ciudad = NULL`, limpiar filas previas e insertar perfil ciudadano limpio.
+3. **[Medio — Contrato/UX] Facebook `scope` + email sintético + manejo de errores en `signIn` social:**
+   * En [route.js:107-155](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/api/auth/%5B...nextauth%5D/route.js#L107-L155):
+     * No fabricar `facebook-<id>@reportarg.social` en el frontend (enviar `email: user.email || null`) para evitar `401 IDENTIDAD_EXTERNA_INVALIDA` si Graph API devuelve el email real del usuario.
+     * Envolver `fetch` y `response.json()` del callback `signIn` social con `getFriendlyAuthErrorMessage` (igual que ya se hizo en `authorize`).
+     * Revisar `callbackUrl || '/ciudadano'` en `handleSocialLogin` ([Login.jsx](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/Login.jsx)) para cuentas `admin` que entren por OAuth.
+     * Quitar fallbacks `"mock-google-id"` / `"mock-facebook-id"` en producción.
+
+### 5.3 Sesión avanzada y permisos (NextAuth + Refresh)
+1. **[Crítico — Bug funcional] `refreshToken` expulsa a instituciones pendientes/rechazadas (<7 días) a los 14 minutos:**
+   * En [authService.js:791-799](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/services/authService.js#L791-L799), `refreshToken()` revoca la sesión si `institucion_verificada !== 1`. Con `accessToken` de `15m` y auto-refresh a los `14m`, cualquier institución pendiente queda deslogueada mientras revisa su estado en `/institucion`.
+   * **Qué hacer:** Reemplazar ese bloqueo por la misma regla de gracia de 7 días tras rechazo (`status === 'rejected'` y `> 7d`) que ya usan `login()` y `authMiddleware`.
+2. **[Crítico — Seguridad] Endurecer `trigger === "update"` en NextAuth:**
+   * En [route.js:176-194](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/app/api/auth/%5B...nextauth%5D/route.js#L176-L194), `update()` hoy acepta `role`, `institucionVerificada` e `institucionStatus` directo desde el cliente.
+   * **Qué hacer:** Revalidar server-side contra `GET /api/auth/me` con `session?.accessToken || token.accessToken`, verificar que `id_usuario === Number(token.userId)` y actualizar claims solo desde la respuesta confiable del backend.
+
+### 5.4 Pendientes menores, Base de Datos y Documentación para la defensa
+* **Integración `CITY-05`:** Mergear `feature/CITY-05-solicitud-activacion` en `develop` para habilitar `/solicitud-activacion`.
+* **HU-06 (Instituciones):** En `PUT /api/admin/instituciones/:id/rechazar` (`institucionController.js:71-110`), impedir rechazar una institución ya verificada (`verificada = 1`) o principal de una ciudad activa.
+* **Ajustes menores de código (Fase 3):**
+  * [LandingFlow.jsx:18-26](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/landing/LandingFlow.jsx#L18-L26): sacar `<motion.span className="lnd-flow-line">` fuera del `<ol>` a un wrapper relativo (HTML válido / accesibilidad).
+  * [VerifyEmail.jsx:48](file:///c:/Users/usuario/Desktop/reportARG/report-arg/src/components/auth/VerifyEmail.jsx#L48): permitir distribuir 6 dígitos en `handleChange` para autocompletado nativo mobile (`one-time-code`).
+  * [authController.js:36, 87, 123](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/modules/usuarios/controllers/authController.js#L36): usar `req.body || {}` en `forgotPassword`, `registerCitizen` y `registerInstitution`.
+  * [emailService.js](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/src/services/emailService.js): quitar `/` final en `FRONTEND_URL` para evitar `//reset-password` y limpiar mocks muertos de `src/config/emailService.js` en `tests/auth/password-reset.test.js`.
+* **Base de Datos y Migraciones:**
+  * Alinear divergencias entre `bdreportarg.sql`, `schema_completo_inicial.sql` y `migrations/001..014` (`refresh_tokens.token VARCHAR(500)` + `UNIQUE`, `DROP FOREIGN KEY` condicional en `004`, crear `schema_migrations`, mover seed demo de `014` fuera de `/migrations`, revisar `COALESCE(n.fecha_creacion, n.fecha)` en `notificacionModel.js`).
+* **Documentación (antes de la defensa de PP3):**
+  * [sprint-1-autenticacion-usuarios.md](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-1-autenticacion-usuarios.md): definir/aclarar **HU-03** (si se suma adjunto documental en Cloudinary o se verifica solo por CUIT/datos oficiales), **HU-05** (implementado con código OTP de 6 dígitos en `/verify` en lugar de link) y **HU-11** (baja lógica administrativa desde `/admin/users`).
+  * [sprint-3-ajustes-seguridad-testing.md:65](file:///c:/Users/usuario/Desktop/reportARG/reportarg-api/docs/sprint-3-ajustes-seguridad-testing.md#L65): marcar como resuelta la deuda de "JWT válido 15m tras desactivar usuario" (ahora validado en tiempo real contra BD en `authMiddleware.js`).
