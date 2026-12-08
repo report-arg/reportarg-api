@@ -1,5 +1,6 @@
 const InstitutionModel = require('./institucionModel');
 const emailService     = require('../../services/emailService');
+const cityService      = require('../../services/ciudadService');
 
 const institutionController = {
 
@@ -42,14 +43,69 @@ const institutionController = {
         return res.status(409).json({ ok: false, mensaje: 'La institución ya está verificada' });
       }
 
+      const {
+        categorias,
+        es_principal,
+        activar_ciudad,
+        puede_gestionar_reclamos,
+        puede_publicar_comunicados,
+      } = req.body || {};
+
+      const esPrincipalTarget = es_principal === true;
+      const hayOperacionesPayload =
+        puede_gestionar_reclamos !== undefined || puede_publicar_comunicados !== undefined;
+      const gestionarReclamosTarget = esPrincipalTarget
+        ? true
+        : puede_gestionar_reclamos !== undefined
+          ? Boolean(puede_gestionar_reclamos)
+          : true;
+      const publicarComunicadosTarget =
+        puede_publicar_comunicados !== undefined ? Boolean(puede_publicar_comunicados) : true;
+
+      if (!gestionarReclamosTarget && !publicarComunicadosTarget) {
+        return res.status(400).json({
+          ok: false,
+          mensaje: 'Debés habilitar al menos una operación (gestionar reclamos o publicar comunicados).',
+        });
+      }
+
       await InstitutionModel.verificar(req.params.id, req.user?.id || null);
 
-      const { categorias, es_principal } = req.body || {};
-      if (Array.isArray(categorias)) {
+      if (esPrincipalTarget && institucion.id_ciudad) {
+        await InstitutionModel.setPrincipalDeCiudad(institucion.id_ciudad, req.params.id, req.user?.id || null);
+      }
+
+      if (hayOperacionesPayload) {
+        await InstitutionModel.actualizarOperaciones(
+          req.params.id,
+          {
+            puede_gestionar_reclamos: gestionarReclamosTarget,
+            puede_publicar_comunicados: publicarComunicadosTarget,
+          },
+          req.user?.id || null
+        );
+      }
+
+      if (!esPrincipalTarget && gestionarReclamosTarget && Array.isArray(categorias)) {
         await InstitutionModel.actualizarCategorias(req.params.id, categorias, req.user?.id || null);
       }
-      if (es_principal === true && institucion.id_ciudad) {
-        await InstitutionModel.setPrincipalDeCiudad(institucion.id_ciudad, req.params.id, req.user?.id || null);
+
+      // Bonus opcional: si se designa como institución principal de una ciudad inactiva y el admin lo solicita,
+      // activar también la ciudad en el mismo paso reutilizando el flujo oficial de cityService.
+      let ciudadActivada = false;
+      if (
+        es_principal === true &&
+        activar_ciudad === true &&
+        institucion.id_ciudad &&
+        Number(institucion.ciudad_activa ?? 0) === 0
+      ) {
+        await cityService.cambiarEstadoCiudad({
+          idCiudad: institucion.id_ciudad,
+          activa: true,
+          idInstitucionPrincipal: req.params.id,
+          idAdmin: req.user?.id || null,
+        });
+        ciudadActivada = true;
       }
 
       // Enviar email de aprobación
@@ -59,7 +115,13 @@ const institutionController = {
         console.error('Error enviando email de aprobación:', emailErr.message);
       }
 
-      res.json({ ok: true, mensaje: 'Institución verificada correctamente' });
+      res.json({
+        ok: true,
+        mensaje: ciudadActivada
+          ? 'Institución verificada y ciudad activada correctamente'
+          : 'Institución verificada correctamente',
+        ciudad_activada: ciudadActivada,
+      });
     } catch (err) {
       if (err.status) {
         return res.status(err.status).json({ ok: false, mensaje: err.message });
@@ -168,6 +230,32 @@ const institutionController = {
           ? 'Institución rehabilitada correctamente.'
           : `Institución suspendida correctamente.${msgReclamos}`,
         data: resultado,
+      });
+    } catch (err) {
+      if (err.status) {
+        return res.status(err.status).json({
+          ok: false,
+          mensaje: err.message,
+          ...(err.codigo ? { codigo: err.codigo } : {}),
+        });
+      }
+      next(err);
+    }
+  },
+
+  async actualizarOperaciones(req, res, next) {
+    try {
+      const { puede_gestionar_reclamos, puede_publicar_comunicados } = req.body || {};
+      const resultado = await InstitutionModel.actualizarOperaciones(
+        req.params.id,
+        { puede_gestionar_reclamos, puede_publicar_comunicados },
+        req.user?.id || null
+      );
+      const actualizada = await InstitutionModel.getById(req.params.id);
+      res.json({
+        ok: true,
+        mensaje: 'Operaciones institucionales actualizadas correctamente.',
+        data: actualizada || resultado,
       });
     } catch (err) {
       if (err.status) {

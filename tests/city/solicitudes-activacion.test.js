@@ -369,6 +369,122 @@ describe('CITY-05 — Solicitudes de Activación de Ciudades y Coherencia Instit
       expect(resConMotivo.body.ok).toBe(true);
       expect(resConMotivo.body.data.estado).toBe('rechazada');
     });
+
+    test('GET /api/admin/ciudades/solicitudes-activacion?agrupado=1 agrupa 1 fila por ciudad, desglosa roles y prioriza listas para activar', async () => {
+      db.query.mockImplementation(async (sql) => {
+        const authRes = mockAuthRow({
+          id_usuario: 1,
+          email: 'admin@reportarg.gob.ar',
+          activo: 1,
+          tipo_usuario: 'admin',
+        })(sql);
+        if (authRes) return authRes;
+
+        if (sql.includes('FROM solicitudes_activacion_ciudad s') && sql.includes('COALESCE(s.id_ciudad, ci.id_ciudad)')) {
+          return [[
+            {
+              id_solicitud: 1,
+              id_ciudad: 7,
+              nombre_ciudad: 'Crespo',
+              provincia: 'Entre Ríos',
+              ciudad_activa: 0,
+              id_usuario: 30,
+              id_institucion: 12,
+              tipo_solicitante: 'institucion',
+              tipo_solicitud: 'activacion',
+              postula_principal: 1,
+              estado: 'pendiente',
+              fecha_creacion: '2026-12-08T10:00:00.000Z',
+              solicitante_email: 'muni@crespo.gob.ar',
+              solicitante_nombre: 'Municipalidad de Crespo',
+            },
+            {
+              id_solicitud: 2,
+              id_ciudad: 7,
+              nombre_ciudad: 'Crespo',
+              provincia: 'Entre Ríos',
+              ciudad_activa: 0,
+              id_usuario: 21,
+              id_institucion: null,
+              tipo_solicitante: 'ciudadano',
+              tipo_solicitud: 'activacion',
+              postula_principal: 0,
+              estado: 'pendiente',
+              fecha_creacion: '2026-12-08T09:00:00.000Z',
+              solicitante_email: 'vecino1@crespo.com',
+              solicitante_nombre: 'Ana Gómez',
+            },
+            {
+              id_solicitud: 3,
+              id_ciudad: null,
+              nombre_ciudad: 'Nogoyá',
+              provincia: 'Entre Ríos',
+              ciudad_activa: 0,
+              id_usuario: 22,
+              id_institucion: null,
+              tipo_solicitante: 'ciudadano',
+              tipo_solicitud: 'activacion',
+              postula_principal: 0,
+              estado: 'pendiente',
+              fecha_creacion: '2026-12-08T11:00:00.000Z',
+              solicitante_email: 'vecino@nogoya.com',
+              solicitante_nombre: 'Luis Pérez',
+            },
+          ]];
+        }
+
+        if (sql.includes('FROM instituciones i') && sql.includes('WHERE i.id_ciudad IN')) {
+          return [[
+            {
+              id: 12,
+              id_institucion: 12,
+              id_ciudad: 7,
+              nombre: 'Municipalidad de Crespo',
+              tipo: 'municipio',
+              verificada: 1,
+              status: 'approved',
+              es_principal: 0,
+              activo: 1,
+              email: 'muni@crespo.gob.ar',
+              ciudad_nombre: 'Crespo',
+              provincia: 'Entre Ríos',
+              ciudad_activa: 0,
+            },
+          ]];
+        }
+
+        if (sql.includes('COUNT(DISTINCT CASE WHEN estado')) {
+          return [[{
+            ciudades_pendientes: 2,
+            ciudades_aprobadas: 0,
+            solicitudes_pendientes: 3,
+            postulantes_principal: 1,
+          }]];
+        }
+
+        return [[]];
+      });
+
+      const res = await request(app)
+        .get('/api/admin/ciudades/solicitudes-activacion?estado=pendiente&agrupado=1')
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+      expect(res.body.data).toHaveLength(2);
+      // Crespo va primero porque está lista_para_activar con postulante principal
+      expect(res.body.data[0].nombre_ciudad).toBe('Crespo');
+      expect(res.body.data[0].total_solicitudes).toBe(2);
+      expect(res.body.data[0].ciudadanos_count).toBe(1);
+      expect(res.body.data[0].instituciones_count).toBe(1);
+      expect(res.body.data[0].estado_preparacion).toBe('lista_para_activar');
+      expect(res.body.data[0].instituciones_verificadas[0].postula_principal).toBe(true);
+
+      // Nogoyá va segunda como solo_demanda
+      expect(res.body.data[1].nombre_ciudad).toBe('Nogoyá');
+      expect(res.body.data[1].estado_preparacion).toBe('solo_demanda');
+      expect(res.body.stats.ciudades_pendientes).toBe(2);
+    });
   });
 
   describe('4. Reglas de coherencia institucional (ciudad inactiva y perfil fijo)', () => {
@@ -445,6 +561,61 @@ describe('CITY-05 — Solicitudes de Activación de Ciudades y Coherencia Instit
 
       expect(res.status).toBe(400);
       expect(res.body.codigo).toBe('RESIDENCIA_NO_EDITABLE');
+    });
+
+    test('Institución solo de comunicados recibe 403 OPERACION_NO_HABILITADA al consultar bandeja de reclamos', async () => {
+      db.query.mockImplementation(async (sql) => {
+        const authRes = mockAuthRow({
+          id_usuario: 30,
+          email: 'escuela@viale.gob.ar',
+          activo: 1,
+          tipo_usuario: 'institucion',
+          id_ciudad: 1,
+          ciudad_activa: 1,
+          id_institucion: 15,
+          institucion_verificada: 1,
+          institucion_status: 'approved',
+          puede_gestionar_reclamos: 0,
+          puede_publicar_comunicados: 1,
+        })(sql);
+        if (authRes) return authRes;
+        return [[]];
+      });
+
+      const res = await request(app)
+        .get('/api/institucion/reclamos/bandeja')
+        .set('Authorization', `Bearer ${institucionToken}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe('OPERACION_NO_HABILITADA');
+    });
+
+    test('Institución sin permiso de comunicados recibe 403 OPERACION_NO_HABILITADA al publicar comunicado', async () => {
+      db.query.mockImplementation(async (sql) => {
+        const authRes = mockAuthRow({
+          id_usuario: 30,
+          email: 'taller@viale.gob.ar',
+          activo: 1,
+          tipo_usuario: 'institucion',
+          id_ciudad: 1,
+          ciudad_activa: 1,
+          id_institucion: 16,
+          institucion_verificada: 1,
+          institucion_status: 'approved',
+          puede_gestionar_reclamos: 1,
+          puede_publicar_comunicados: 0,
+        })(sql);
+        if (authRes) return authRes;
+        return [[]];
+      });
+
+      const res = await request(app)
+        .post('/api/comunicados')
+        .set('Authorization', `Bearer ${institucionToken}`)
+        .send({ titulo: 'Aviso', descripcion: 'Texto', id_categoria: 10 });
+
+      expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe('OPERACION_NO_HABILITADA');
     });
   });
 });

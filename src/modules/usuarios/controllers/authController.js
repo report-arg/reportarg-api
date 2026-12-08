@@ -135,7 +135,7 @@ const registerInstitution = async (req, res, next) => {
   }
 
   if (!isValidCuit(req.body.cuit)) {
-    return res.status(400).json({ error: 'El CUIT no tiene un formato o dígito verificador válido (ej: 30-12345678-9)' });
+    return res.status(400).json({ error: 'El CUIT no tiene un formato o dígito verificador válido (ej: 30-50000845-4)' });
   }
 
   if (!phoneRegex.test(String(req.body.phone).trim())) {
@@ -350,6 +350,14 @@ const me = async (req, res, next) => {
           ? req.user.institucion_verificada
           : Boolean(usuario.institucion_verificada),
       categorias: categoriasInstitucion,
+      puede_gestionar_reclamos:
+        usuario.puede_gestionar_reclamos !== undefined && usuario.puede_gestionar_reclamos !== null
+          ? Number(usuario.puede_gestionar_reclamos) === 1
+          : req.user.puede_gestionar_reclamos !== false,
+      puede_publicar_comunicados:
+        usuario.puede_publicar_comunicados !== undefined && usuario.puede_publicar_comunicados !== null
+          ? Number(usuario.puede_publicar_comunicados) === 1
+          : req.user.puede_publicar_comunicados !== false,
     };
 
     return res.json({

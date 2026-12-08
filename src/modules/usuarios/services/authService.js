@@ -13,7 +13,7 @@ const { BUSINESS_RULES } = require('../../../constants/businessRules');
 
 const OTP_EXPIRATION_MINUTES = 15;
 const OTP_MAX_FAILED_ATTEMPTS = 5;
-const ACCESS_TOKEN_EXPIRATION = process.env.JWT_ACCESS_EXPIRES_IN || '15m';
+const ACCESS_TOKEN_EXPIRATION = process.env.JWT_ACCESS_EXPIRES_IN || '24h';
 const REFRESH_TOKEN_EXPIRATION_DAYS = 7;
 const RESET_TOKEN_EXPIRATION = '30m';
 const ALLOWED_SOCIAL_PROVIDERS = new Set(['google', 'facebook']);
@@ -353,6 +353,16 @@ const authService = {
       throwError(400, 'El email ya está registrado');
     }
 
+    const cuitClean = cuit ? String(cuit).trim() : null;
+    if (cuitClean) {
+      const existingCuit = await InstitutionModel.findByCuit(cuitClean, {
+        excludeUserId: isUnverifiedDraft ? resolveUserId(existingUser) : null,
+      });
+      if (existingCuit) {
+        throwError(409, 'Ya existe una institución registrada con ese CUIT.', 'CUIT_DUPLICADO');
+      }
+    }
+
     const hashedPassword = await bcrypt.hash(password, 10);
     const otp = generateOTP();
     const expiresAt = getOtpExpirationDate();
@@ -407,7 +417,7 @@ const authService = {
         id_usuario: userId,
         nombre: institutionName,
         tipo: institutionType,
-        cuit: cuit ? String(cuit).trim() : null,
+        cuit: cuitClean,
         nombre_contacto: contactName ? String(contactName).trim() : null,
         telefono: phone ? String(phone).trim() : null,
         provincia,
@@ -557,6 +567,11 @@ const authService = {
       ? Number(perfilRow.institucion_verificada) === 1
       : false;
 
+    const ciudadActiva =
+      perfilRow?.ciudad_activa !== undefined && perfilRow?.ciudad_activa !== null
+        ? Number(perfilRow.ciudad_activa) === 1
+        : Boolean(user.id_ciudad);
+
     return {
       accessToken,
       refreshToken,
@@ -568,6 +583,7 @@ const authService = {
         foto: perfilRow?.foto || null,
         email_verified: user.email_verified,
         id_ciudad: user.id_ciudad || null,
+        ciudad_activa: ciudadActiva,
         id_institucion: perfilRow?.id_institucion || null,
         institucion_verificada: institucionVerificada,
         institucion_status: perfilRow?.institucion_status || null,
@@ -766,7 +782,10 @@ const authService = {
 
       // Verificar que el usuario exista, esté activo y conserve un rol válido en la BD
       const [rows] = await db.query(
-        `SELECT u.activo, u.tipo_usuario, i.id_institucion, i.verificada AS institucion_verificada
+        `SELECT u.activo, u.tipo_usuario, i.id_institucion,
+                i.verificada AS institucion_verificada,
+                i.status AS institucion_status,
+                i.fecha_rechazo
          FROM usuarios u
          LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
          WHERE u.id_usuario = ?`,
@@ -796,14 +815,24 @@ const authService = {
         throwError(403, 'Los permisos de la cuenta cambiaron. Iniciá sesión nuevamente.', 'ROL_NO_AUTORIZADO');
       }
 
-      // Si es institución y fue des-verificada/inhabilitada, revocar la renovación de sesión
-      if (roleActual === ROLES.INSTITUCION && Number(userDb.institucion_verificada) !== 1) {
-        await RefreshTokenModel.deleteByUserId(user.id);
-        throwError(
-          403,
-          'Institución pendiente de verificación o inhabilitada.',
-          'INSTITUCION_NO_VERIFICADA'
-        );
+      // Regla ADMIN-01: instituciones pendientes o rechazadas (< 7 días) conservan sesión para ver estado,
+      // reenviar solicitud o convertirse a ciudadano; si expiró la ventana de 7 días tras rechazo, cerrar cuenta.
+      if (
+        roleActual === ROLES.INSTITUCION &&
+        userDb.institucion_status === 'rejected' &&
+        userDb.fecha_rechazo
+      ) {
+        const elapsedMs = Date.now() - new Date(userDb.fecha_rechazo).getTime();
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+        if (Number.isFinite(elapsedMs) && elapsedMs > sevenDaysMs) {
+          await UserModel.setEstado(user.id, false);
+          await RefreshTokenModel.deleteByUserId(user.id);
+          throwError(
+            403,
+            'El plazo de 7 días tras el rechazo de la solicitud institucional ha expirado y la cuenta fue cerrada.',
+            'CUENTA_DESHABILITADA'
+          );
+        }
       }
 
       const newAccessToken = jwt.sign(

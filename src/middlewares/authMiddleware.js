@@ -15,7 +15,10 @@ const getUserFromToken = async (req) => {
     const [rows] = await db.query(
       `SELECT u.id_usuario, u.email, u.activo, u.tipo_usuario, u.id_ciudad, c.activa AS ciudad_activa,
               i.id_institucion, i.verificada AS institucion_verificada,
-              i.status AS institucion_status, i.fecha_rechazo
+              i.status AS institucion_status, i.fecha_rechazo,
+              i.es_principal AS institucion_es_principal,
+              i.puede_gestionar_reclamos,
+              i.puede_publicar_comunicados
        FROM usuarios u
        LEFT JOIN ciudades c ON c.id_ciudad = u.id_ciudad
        LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
@@ -68,6 +71,16 @@ const getUserFromToken = async (req) => {
       userDb.ciudad_activa !== null &&
       Number(userDb.ciudad_activa) === 0;
 
+    const puedeGestionarReclamos =
+      userDb.puede_gestionar_reclamos !== undefined && userDb.puede_gestionar_reclamos !== null
+        ? Number(userDb.puede_gestionar_reclamos) === 1
+        : true;
+
+    const puedePublicarComunicados =
+      userDb.puede_publicar_comunicados !== undefined && userDb.puede_publicar_comunicados !== null
+        ? Number(userDb.puede_publicar_comunicados) === 1
+        : true;
+
     return {
       id: userDb.id_usuario,
       email: userDb.email,
@@ -79,6 +92,9 @@ const getUserFromToken = async (req) => {
       institucion_verificada: isInstitucionVerificada,
       institucion_status: userDb.institucion_status || null,
       fecha_rechazo: userDb.fecha_rechazo || null,
+      es_principal: Number(userDb.institucion_es_principal) === 1,
+      puede_gestionar_reclamos: puedeGestionarReclamos,
+      puede_publicar_comunicados: puedePublicarComunicados,
     };
   } catch (error) {
     return null;
@@ -175,6 +191,28 @@ const requireInstitucion = (req, res, next) => {
   next();
 };
 
+const requireOperacionReclamos = (req, res, next) => {
+  if (req.user?.role === ROLES.INSTITUCION && req.user.puede_gestionar_reclamos === false) {
+    return res.status(403).json({
+      error: 'Tu institución no está habilitada para gestionar reclamos.',
+      mensaje: 'Tu institución no está habilitada para gestionar reclamos.',
+      codigo: 'OPERACION_NO_HABILITADA',
+    });
+  }
+  next();
+};
+
+const requireOperacionComunicados = (req, res, next) => {
+  if (req.user?.role === ROLES.INSTITUCION && req.user.puede_publicar_comunicados === false) {
+    return res.status(403).json({
+      error: 'Tu institución no está habilitada para publicar comunicados.',
+      mensaje: 'Tu institución no está habilitada para publicar comunicados.',
+      codigo: 'OPERACION_NO_HABILITADA',
+    });
+  }
+  next();
+};
+
 module.exports = {
   getUserFromToken,
   verifyToken,
@@ -183,6 +221,8 @@ module.exports = {
   requireAdmin,
   requireCiudadano,
   requireInstitucion,
+  requireOperacionReclamos,
+  requireOperacionComunicados,
 };
 
 

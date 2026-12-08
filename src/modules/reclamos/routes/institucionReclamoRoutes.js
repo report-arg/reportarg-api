@@ -1,11 +1,11 @@
 const express = require('express');
 const router  = express.Router();
 const ctrl    = require('../controllers/institucionReclamoController');
-const { verifyToken, requireInstitucion } = require('../../../middlewares/authMiddleware');
+const { verifyToken, requireInstitucion, requireOperacionReclamos } = require('../../../middlewares/authMiddleware');
 
 const reclamoCtrl = require('../controllers/reclamoController');
 
-router.use(verifyToken, requireInstitucion);
+router.use(verifyToken, requireInstitucion, requireOperacionReclamos);
 
 router.get('/bandeja', ctrl.bandeja);
 router.get('/:id', reclamoCtrl.obtenerDetalle);

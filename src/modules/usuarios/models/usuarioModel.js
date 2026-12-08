@@ -10,12 +10,14 @@ const UserModel = {
     const [[perfilRow]] = await db.query(`
       SELECT COALESCE(CONCAT(c.nombre, ' ', c.apellido), i.nombre) AS nombre,
              COALESCE(c.foto_perfil, i.foto_perfil) AS foto,
+             COALESCE(ci.activa, 0) AS ciudad_activa,
              i.id_institucion,
              i.verificada AS institucion_verificada,
              i.status AS institucion_status,
              i.motivo_rechazo,
              i.fecha_rechazo
       FROM usuarios u
+      LEFT JOIN ciudades ci ON ci.id_ciudad = u.id_ciudad
       LEFT JOIN ciudadanos c ON c.id_usuario = u.id_usuario
       LEFT JOIN instituciones i ON i.id_usuario = u.id_usuario
       WHERE u.id_usuario = ?
@@ -171,6 +173,8 @@ const UserModel = {
         inst.cuit,
         inst.nombre_contacto,
         inst.es_principal,
+        COALESCE(inst.puede_gestionar_reclamos, 1) AS puede_gestionar_reclamos,
+        COALESCE(inst.puede_publicar_comunicados, 1) AS puede_publicar_comunicados,
         inst.telefono,
         inst.direccion,
         inst.tipo,

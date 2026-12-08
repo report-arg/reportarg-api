@@ -267,10 +267,26 @@ const solicitudActivacionController = {
 
   /**
    * GET /api/admin/ciudades/solicitudes-activacion
+   * Con ?agrupado=1 devuelve 1 fila por ciudad con métricas de demanda y preparación territorial.
    */
   async listarAdmin(req, res, next) {
     try {
-      const { estado = 'pendiente', busqueda = '', pagina = 1, limite = 20 } = req.query || {};
+      const { estado = 'pendiente', busqueda = '', pagina = 1, limite = 20, agrupado } = req.query || {};
+      const esAgrupado = agrupado === '1' || agrupado === 'true';
+
+      if (esAgrupado) {
+        const resultado = await SolicitudActivacionModel.listarAgrupadasAdmin({
+          estado,
+          busqueda,
+        });
+        return res.json({
+          ok: true,
+          data: resultado.rows,
+          total: resultado.total,
+          stats: resultado.stats,
+        });
+      }
+
       const resultado = await SolicitudActivacionModel.listarAdmin({
         estado,
         busqueda,

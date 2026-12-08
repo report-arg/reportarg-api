@@ -8,6 +8,28 @@ const InstitutionModel = {
     return institutions[0] || null;
   },
 
+  async findByCuit(cuit, { excludeUserId = null } = {}, connection = null) {
+    const cleanDigits = String(cuit || '').replace(/\D/g, '');
+    if (!cleanDigits) return null;
+    const executor = connection || db;
+    let sql = `
+      SELECT i.id_institucion, i.id_usuario, i.cuit, i.status, u.activo, u.email_verified
+      FROM instituciones i
+      INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
+      WHERE REPLACE(REPLACE(COALESCE(i.cuit, ''), '-', ''), ' ', '') = ?
+        AND u.activo = 1
+        AND COALESCE(u.email_verified, 1) = 1
+    `;
+    const params = [cleanDigits];
+    if (excludeUserId) {
+      sql += ' AND i.id_usuario <> ?';
+      params.push(Number(excludeUserId));
+    }
+    sql += ' LIMIT 1';
+    const [rows] = await executor.query(sql, params);
+    return rows[0] || null;
+  },
+
   async create(connection, { id_usuario, nombre, tipo, cuit = null, nombre_contacto = null, telefono, provincia, ciudad, zona, direccion, status, id_ciudad }) {
     const executor = connection || db;
     await executor.query(
@@ -83,6 +105,8 @@ const InstitutionModel = {
         i.motivo_rechazo,
         i.fecha_rechazo,
         i.es_principal,
+        COALESCE(i.puede_gestionar_reclamos, 1) AS puede_gestionar_reclamos,
+        COALESCE(i.puede_publicar_comunicados, 1) AS puede_publicar_comunicados,
         i.foto_perfil,
         u.id_usuario,
         u.email,
@@ -134,6 +158,29 @@ const InstitutionModel = {
             const instId = inst.id_institucion || inst.id;
             inst.categorias = mapByInst.get(instId) || [];
           }
+
+          // Marcar si la institución se postuló como posible institución principal en una solicitud de ciudad
+          try {
+            const [postulacionesRows] = await db.query(
+              `SELECT DISTINCT id_institucion
+               FROM solicitudes_activacion_ciudad
+               WHERE id_institucion IN (${placeholders})
+                 AND estado = 'pendiente'
+                 AND postula_principal = 1`,
+              ids
+            );
+            const postulantesSet = new Set(
+              (Array.isArray(postulacionesRows) ? postulacionesRows : []).map((r) => Number(r.id_institucion))
+            );
+            for (const inst of list) {
+              const instId = Number(inst.id_institucion || inst.id);
+              inst.postula_principal = postulantesSet.has(instId);
+            }
+          } catch (_) {
+            for (const inst of list) {
+              inst.postula_principal = false;
+            }
+          }
         }
       } catch (_) {
         // Mantener compatibilidad con mocks de tests
@@ -180,6 +227,8 @@ const InstitutionModel = {
         i.motivo_rechazo,
         i.fecha_rechazo,
         i.es_principal,
+        COALESCE(i.puede_gestionar_reclamos, 1) AS puede_gestionar_reclamos,
+        COALESCE(i.puede_publicar_comunicados, 1) AS puede_publicar_comunicados,
         i.foto_perfil,
         u.id_usuario,
         u.email,
@@ -350,6 +399,7 @@ const InstitutionModel = {
          AND i.verificada = 1
          AND i.status = 'approved'
          AND u.activo = 1
+         AND COALESCE(i.puede_gestionar_reclamos, 1) = 1
        LIMIT 1`,
       [idCategoria, idCiudad]
     );
@@ -370,8 +420,15 @@ const InstitutionModel = {
         [idCiudad]
       );
       const [result] = await connection.query(
-        `UPDATE instituciones SET es_principal = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
+        `UPDATE instituciones SET es_principal = 1, puede_gestionar_reclamos = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
         [idInstitucion, idCiudad]
+      );
+
+      // La institución principal cubre automáticamente todas las categorías sin especialista asignado;
+      // limpiar posibles categorías manuales previas evita conflictos con futuras especializadas.
+      await connection.query(
+        `DELETE FROM institucion_categorias WHERE id_institucion = ?`,
+        [idInstitucion]
       );
 
       await AuditoriaModel.registrar(
@@ -427,7 +484,7 @@ const InstitutionModel = {
       if (cleanIds.length > 0 && inst.id_ciudad) {
         const placeholders = cleanIds.map(() => '?').join(',');
         const [conflictos] = await connection.query(
-          `SELECT ic.id_categoria, c.nombre AS categoria_nombre, i.nombre AS institucion_nombre
+          `SELECT ic.id_categoria, ic.id_institucion, i.es_principal, c.nombre AS categoria_nombre, i.nombre AS institucion_nombre
            FROM institucion_categorias ic
            INNER JOIN instituciones i ON i.id_institucion = ic.id_institucion
            INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
@@ -441,13 +498,35 @@ const InstitutionModel = {
           [inst.id_ciudad, idInstitucion, ...cleanIds]
         );
 
-        if (Array.isArray(conflictos) && conflictos.length > 0) {
-          const conf = conflictos[0];
+        const listaConflictos = Array.isArray(conflictos) ? conflictos : [];
+        // Solo bloquear si otra institución ESPECIALIZADA (no principal) ya tiene la categoría.
+        const conflictosEspecializadas = listaConflictos.filter(
+          (conf) => Number(conf.es_principal ?? 0) !== 1
+        );
+        if (conflictosEspecializadas.length > 0) {
+          const conf = conflictosEspecializadas[0];
           const err = new Error(
             `La categoría "${conf.categoria_nombre}" ya está asignada a la institución activa "${conf.institucion_nombre}" en esta ciudad.`
           );
           err.status = 409;
           throw err;
+        }
+
+        // Si la institución principal tenía alguna categoría cargada manualmente, cederla limpiamente a la especializada.
+        const conflictosPrincipal = listaConflictos.filter(
+          (conf) => Number(conf.es_principal ?? 0) === 1
+        );
+        if (conflictosPrincipal.length > 0) {
+          const catIdsACeder = Array.from(new Set(conflictosPrincipal.map((c) => Number(c.id_categoria))));
+          const principalIds = Array.from(new Set(conflictosPrincipal.map((c) => Number(c.id_institucion))));
+          const catPlaceholders = catIdsACeder.map(() => '?').join(',');
+          const instPlaceholders = principalIds.map(() => '?').join(',');
+          await connection.query(
+            `DELETE FROM institucion_categorias
+             WHERE id_institucion IN (${instPlaceholders})
+               AND id_categoria IN (${catPlaceholders})`,
+            [...principalIds, ...catIdsACeder]
+          );
         }
       }
 
@@ -483,6 +562,100 @@ const InstitutionModel = {
 
       await connection.commit();
       return cleanIds;
+    } catch (err) {
+      await connection.rollback();
+      throw err;
+    } finally {
+      connection.release();
+    }
+  },
+
+  /**
+   * Actualiza las operaciones habilitadas de una institución (gestionar reclamos y/o publicar comunicados).
+   * Exige al menos una operación activa y protege que la institución principal siempre gestione reclamos.
+   */
+  async actualizarOperaciones(
+    idInstitucion,
+    { puede_gestionar_reclamos, puede_publicar_comunicados },
+    idAdmin = null
+  ) {
+    const gestionarReclamos = Boolean(puede_gestionar_reclamos);
+    const publicarComunicados = Boolean(puede_publicar_comunicados);
+
+    if (!gestionarReclamos && !publicarComunicados) {
+      const err = new Error('La institución debe tener al menos una operación habilitada (reclamos o comunicados).');
+      err.status = 400;
+      err.codigo = 'OPERACION_REQUERIDA';
+      throw err;
+    }
+
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      const [[inst]] = await connection.query(
+        `SELECT id_institucion, es_principal,
+                COALESCE(puede_gestionar_reclamos, 1) AS puede_gestionar_reclamos,
+                COALESCE(puede_publicar_comunicados, 1) AS puede_publicar_comunicados
+         FROM instituciones
+         WHERE id_institucion = ? FOR UPDATE`,
+        [idInstitucion]
+      );
+
+      if (!inst) {
+        const err = new Error('Institución no encontrada');
+        err.status = 404;
+        throw err;
+      }
+
+      if (Number(inst.es_principal) === 1 && !gestionarReclamos) {
+        const err = new Error(
+          'La institución principal de la ciudad debe tener habilitada la gestión de reclamos.'
+        );
+        err.status = 409;
+        err.codigo = 'PRINCIPAL_REQUIERE_RECLAMOS';
+        throw err;
+      }
+
+      await connection.query(
+        `UPDATE instituciones
+         SET puede_gestionar_reclamos = ?,
+             puede_publicar_comunicados = ?
+         WHERE id_institucion = ?`,
+        [gestionarReclamos ? 1 : 0, publicarComunicados ? 1 : 0, idInstitucion]
+      );
+
+      // Si dejó de gestionar reclamos, limpiar sus categorías especializadas de reclamos
+      if (!gestionarReclamos) {
+        await connection.query(
+          `DELETE FROM institucion_categorias WHERE id_institucion = ?`,
+          [idInstitucion]
+        );
+      }
+
+      await AuditoriaModel.registrar(
+        {
+          idActor: idAdmin,
+          entidadTipo: 'institucion',
+          entidadId: Number(idInstitucion),
+          accion: 'ACTUALIZAR_OPERACIONES_INSTITUCION',
+          datosPrevios: {
+            puede_gestionar_reclamos: Number(inst.puede_gestionar_reclamos) === 1,
+            puede_publicar_comunicados: Number(inst.puede_publicar_comunicados) === 1,
+          },
+          datosNuevos: {
+            puede_gestionar_reclamos: gestionarReclamos,
+            puede_publicar_comunicados: publicarComunicados,
+          },
+        },
+        connection
+      );
+
+      await connection.commit();
+      return {
+        puede_gestionar_reclamos: gestionarReclamos,
+        puede_publicar_comunicados: publicarComunicados,
+      };
     } catch (err) {
       await connection.rollback();
       throw err;

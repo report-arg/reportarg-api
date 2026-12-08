@@ -39,7 +39,9 @@ jest.mock('../../src/middlewares/authMiddleware', () => ({
   requireCiudadano: (req, res, next) => {
     if (!req.user || req.user.role !== 'ciudadano') return res.status(403).json({ ok: false, mensaje: 'No autorizado' });
     next();
-  }
+  },
+  requireOperacionReclamos: (req, res, next) => next(),
+  requireOperacionComunicados: (req, res, next) => next(),
 }));
 
 describe('Comunicados - Seguridad y Reglas', () => {

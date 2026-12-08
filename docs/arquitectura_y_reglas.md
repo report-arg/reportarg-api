@@ -274,14 +274,14 @@ Las solicitudes sirven como información para esa decisión.
 
 ### Contrato implementado (Solicitudes de Activación de Ciudades y Pantalla Reutilizable)
 
-- **Persistencia:** Tabla `solicitudes_activacion_ciudad` creada en la migración `015_solicitudes_activacion_ciudad.sql`, diferenciando `tipo_solicitud` (`'activacion' | 'reactivacion'`), `tipo_solicitante` (`'ciudadano' | 'institucion'`), `postula_principal`, `estado` (`'pendiente' | 'aprobada' | 'rechazada'`) y `motivo_rechazo`, conservando el historial de rechazos anteriores.
-- **Ruta confirmada en frontend:** `/solicitud-activacion` (componente reutilizable `EstadoCiudadSolicitudView`).
+- **Persistencia:** Tabla `solicitudes_activacion_ciudad` creada en la migración `015_solicitudes_activacion_ciudad.sql`, diferenciando `tipo_solicitud` (`'activacion' | 'reactivacion'`), `tipo_solicitante` (`'ciudadano' | 'institucion'`), `postula_principal`, `estado` (`'pendiente' | 'aprobada' | 'rechazada'`) y `motivo_rechazo`.
+- **Ruta confirmada en frontend:** `/solicitud-activacion` (componente reutilizable `EstadoCiudadSolicitudView`). Para ciudadanos cuya ciudad de residencia está inactiva, el ingreso y la navegación desde la landing priorizan `/solicitud-activacion`; el modo visitante en otra ciudad activa es temporal por sesión (se limpia al iniciar/cerrar sesión), permite consultar feed, mapa y detalle de reclamos públicos en solo lectura, y deshabilita `Mis Reclamos` y `Notificaciones`.
 - **Endpoints:**
-  - `GET /api/ciudades/solicitudes-activacion/estado`: Devuelve el estado real de la ciudad, solicitud vigente, historial y, si la sesión es institucional, el estado y motivo de rechazo institucional (con `puede_explorar_visitante = false`).
+  - `GET /api/ciudades/solicitudes-activacion/estado`: Devuelve el estado real de la ciudad, demanda acumulada de la localidad, solicitud vigente, historial y, si la sesión es institucional, el estado y motivo de rechazo institucional (con `puede_explorar_visitante = false`).
   - `POST /api/ciudades/solicitudes-activacion`: Registra una nueva solicitud de activación o reactivación (previniendo duplicados pendientes para el mismo usuario y localidad, y bloqueando ciudades ya activas).
-  - `GET /api/admin/ciudades/solicitudes-activacion`: Lista solicitudes para la bandeja administrativa priorizando postulaciones a institución principal y solicitudes institucionales.
-  - `PUT /api/admin/ciudades/solicitudes-activacion/:id/rechazar`: Rechaza una solicitud con motivo obligatorio y auditoría.
-- **Sincronización al activar ciudad:** Al activar una ciudad desde `PATCH /api/admin/ciudades/:id/estado`, las solicitudes `pendiente` de esa localidad se marcan automáticamente como `aprobada` dentro de la misma transacción.
+  - `GET /api/admin/ciudades/solicitudes-activacion`: Lista solicitudes para la bandeja administrativa. Con `?agrupado=1` agrupa **1 fila por ciudad** con desglose de ciudadanos/instituciones, preparación institucional (`lista_para_activar`, `pendiente_verificacion`, `solo_demanda`), prioridad para postulaciones a principal y permite activar la ciudad directamente desde `/admin/solicitudes` (sin botón de rechazo para ciudades en espera).
+  - `PUT /api/admin/ciudades/solicitudes-activacion/:id/rechazar`: Conservado en API por compatibilidad (en la UI administrativa actual las ciudades solicitadas quedan en espera hasta activarse).
+- **Sincronización al activar ciudad:** Al activar una ciudad desde `PATCH /api/admin/ciudades/:id/estado` (o mediante `activar_ciudad: true` al verificar y designar una institución principal en `PUT /api/admin/instituciones/:id/verificar`), las solicitudes `pendiente` de esa localidad se marcan automáticamente como `aprobada` dentro de la misma transacción.
 - **Coherencia institucional:** `requireInstitucion` bloquea operaciones si `ciudad_activa === false` (`403 CIUDAD_INACTIVA`); `PATCH /api/auth/me/perfil` impide modificar ciudad/provincia operativa tanto a ciudadanos como a instituciones; y los endpoints de lectura comunitaria ignoran overrides de `?id_ciudad` para cuentas institucionales.
 
 ---
@@ -756,6 +756,14 @@ El modelo objetivo debe contemplar:
 - relación institución-capacidad.
 La relación debe permitir representar estados: SOLICITADA, APROBADA, RECHAZADA,
 y conservar información útil para auditoría (fechas, justificación, admin, etc).
+
+**Implementación vigente (Operaciones habilitadas por institución — Migración `016_operaciones_institucion.sql`):**
+Como implementación operativa inicial antes del catálogo extensible completo, la tabla `instituciones` incorpora `puede_gestionar_reclamos` y `puede_publicar_comunicados` (`DEFAULT 1`):
+- El administrador puede configurar ambas operaciones al verificar (`PUT /api/admin/instituciones/:id/verificar`) o posteriormente (`PUT /api/admin/instituciones/:id/operaciones`), exigiendo al menos una operación activa.
+- Toda institución principal (`es_principal = 1`) requiere obligatoriamente `puede_gestionar_reclamos = 1` y actúa como cobertura general automática para todas las categorías sin institución especializada asignada (al designar principal se limpian asignaciones manuales en `institucion_categorias`, y al asignar una categoría a una especializada se cede automáticamente desde la principal manteniendo el conflicto `409` únicamente entre dos especializadas).
+- En backend, `requireOperacionReclamos` y `requireOperacionComunicados` protegen las rutas de reclamos/informes y comunicados (`403 OPERACION_NO_HABILITADA`), y el ruteo automático de reclamos excluye instituciones con `puede_gestionar_reclamos = 0`.
+- En el portal `/institucion`, la navegación y el inicio se adaptan a las operaciones habilitadas (por ejemplo, una escuela habilitada solo para comunicados no ve Reclamos ni Informes).
+- El catálogo extensible de capacidades adicionales y las solicitudes autogestionadas por instituciones quedan como evolución futura.
 
 **Revocación de Capacidades y Categorías:**
 La revocación de una capacidad o categoría afecta operaciones futuras, pero NO
