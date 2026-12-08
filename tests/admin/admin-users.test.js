@@ -110,7 +110,7 @@ describe('Módulo de Administración de Usuarios (ADMIN-01 — Etapa 3)', () => 
       expect(res.body.mensaje).toMatch(/email y contraseña son obligatorios/i);
     });
 
-    test('rechaza contraseña menor a 6 caracteres → 400', async () => {
+    test('rechaza contraseña menor a 8 caracteres → 400', async () => {
       mockDbQuery();
       const res = await request(app)
         .post('/api/admin/usuarios')
@@ -118,7 +118,7 @@ describe('Módulo de Administración de Usuarios (ADMIN-01 — Etapa 3)', () => 
         .send({ email: 'nuevo@test.com', password: '123' });
 
       expect(res.status).toBe(400);
-      expect(res.body.mensaje).toMatch(/al menos 6 caracteres/i);
+      expect(res.body.mensaje).toMatch(/al menos 8 caracteres/i);
     });
 
     test('rechaza email con formato inválido → 400', async () => {

@@ -4,6 +4,13 @@ const AuditoriaModel = require('../modules/admin/auditoriaModel');
 const SolicitudActivacionModel = require('../modules/admin/solicitudActivacionModel');
 
 // Fallback robusto en memoria con el dataset completo INDEC/Georef cargado
+const normalizeSearchKey = (value) =>
+  String(value || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
 let catalogoLocalidadesMemoria = [];
 let mapaLocalidadesPorProvincia = new Map();
 
@@ -11,7 +18,7 @@ try {
   const jsonPath = path.join(__dirname, '..', 'data', 'localidades_ar.json');
   catalogoLocalidadesMemoria = require(jsonPath);
   for (const item of catalogoLocalidadesMemoria) {
-    const provKey = String(item.provincia || '').trim().toLowerCase();
+    const provKey = normalizeSearchKey(item.provincia);
     if (!mapaLocalidadesPorProvincia.has(provKey)) {
       mapaLocalidadesPorProvincia.set(provKey, []);
     }
@@ -104,8 +111,11 @@ const cityService = {
     if (!provincia) return [];
     const provClean = String(provincia).trim();
     const provKey = provClean.toLowerCase();
+    const provNormalizedKey = normalizeSearchKey(provClean);
     const queryTerm = q ? String(q).trim().toLowerCase() : '';
-    const maxLimit = Math.min(Math.max(Number(limit) || 50, 1), 300);
+    const queryNormalizedTerm = q ? normalizeSearchKey(q) : '';
+    const parsedLimit = Number.parseInt(limit, 10);
+    const maxLimit = Math.min(Math.max(Number.isFinite(parsedLimit) ? parsedLimit : 50, 1), 1500);
 
     // Obtener ciudades activas en ReportARG para la provincia indicada
     let ciudadesActivasMap = new Map();
@@ -115,7 +125,7 @@ const cityService = {
         [provKey]
       );
       for (const row of activasRows) {
-        ciudadesActivasMap.set(String(row.nombre).trim().toLowerCase(), row.id_ciudad);
+        ciudadesActivasMap.set(normalizeSearchKey(row.nombre), row.id_ciudad);
       }
     } catch (e) {
       // Ignorar error si la tabla aún no estuviera disponible
@@ -137,7 +147,7 @@ const cityService = {
       const [rows] = await db.query(sql, params);
       if (rows && rows.length > 0) {
         return rows.map((r) => {
-          const nomClean = String(r.nombre).trim().toLowerCase();
+          const nomClean = normalizeSearchKey(r.nombre);
           const idActiva = ciudadesActivasMap.get(nomClean) || null;
           return {
             id: r.id,
@@ -154,14 +164,14 @@ const cityService = {
     }
 
     // 2. Fallback: usar el padrón oficial en memoria
-    const listaProv = mapaLocalidadesPorProvincia.get(provKey) || [];
+    const listaProv = mapaLocalidadesPorProvincia.get(provNormalizedKey) || [];
     let filtradas = listaProv;
-    if (queryTerm) {
-      filtradas = listaProv.filter((l) => String(l.nombre).toLowerCase().includes(queryTerm));
+    if (queryNormalizedTerm) {
+      filtradas = listaProv.filter((l) => normalizeSearchKey(l.nombre).includes(queryNormalizedTerm));
     }
 
     return filtradas.slice(0, maxLimit).map((item, idx) => {
-      const nomClean = String(item.nombre).trim().toLowerCase();
+      const nomClean = normalizeSearchKey(item.nombre);
       const idActiva = ciudadesActivasMap.get(nomClean) || null;
       return {
         id: idx + 1,
@@ -703,7 +713,7 @@ const cityService = {
             entidadId: idNum,
             accion: 'ACTIVAR_CIUDAD',
             motivo: motivoLimpio,
-            datosAnteriores: { activa: Number(ciudad.activa) },
+            datosPrevios: { activa: Number(ciudad.activa) },
             datosNuevos: {
               activa: 1,
               id_institucion_principal: principal.id_institucion,
@@ -745,7 +755,7 @@ const cityService = {
             entidadId: idNum,
             accion: 'DESACTIVAR_CIUDAD',
             motivo: motivoLimpio,
-            datosAnteriores: { activa: Number(ciudad.activa) },
+            datosPrevios: { activa: Number(ciudad.activa) },
             datosNuevos: { activa: 0 },
           },
           connection
@@ -852,7 +862,7 @@ const cityService = {
           entidadTipo: 'ciudad',
           entidadId: idCiudadNum,
           accion: 'DESIGNAR_INSTITUCION_PRINCIPAL',
-          datosAnteriores: prevPrincipal
+          datosPrevios: prevPrincipal
             ? { id_institucion: prevPrincipal.id_institucion, nombre: prevPrincipal.nombre }
             : null,
           datosNuevos: {

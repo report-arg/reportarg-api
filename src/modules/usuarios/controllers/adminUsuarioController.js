@@ -82,8 +82,8 @@ const userController = {
       if (!/\S+@\S+\.\S+/.test(email)) {
         return res.status(400).json({ ok: false, mensaje: 'Email inválido' });
       }
-      if (password.length < 6) {
-        return res.status(400).json({ ok: false, mensaje: 'La contraseña debe tener al menos 6 caracteres' });
+      if (password.length < 8) {
+        return res.status(400).json({ ok: false, mensaje: 'La contraseña debe tener al menos 8 caracteres' });
       }
 
       const rolNormalizado = (rol || ROLES.CIUDADANO).toLowerCase();
