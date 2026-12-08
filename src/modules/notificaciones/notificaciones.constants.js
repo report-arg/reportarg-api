@@ -1,5 +1,6 @@
 /**
- * Constantes semánticas de tipos de notificación para el sistema interno (HU-22)
+ * Constantes semánticas de tipos, categorías, estados y estrategias
+ * de notificación para el sistema interno in-app.
  */
 const NOTIFICATION_TYPES = Object.freeze({
   CLAIM_STATUS_CHANGED: 'CLAIM_STATUS_CHANGED',
@@ -10,9 +11,32 @@ const NOTIFICATION_TYPES = Object.freeze({
   CLAIM_ASSIGNED: 'CLAIM_ASSIGNED',
   CLAIM_REOPENED: 'CLAIM_REOPENED',
   CLAIM_SUPPORT: 'CLAIM_SUPPORT',
+  INSTITUTION_REGISTERED: 'INSTITUTION_REGISTERED',
+  INSTITUTION_VERIFIED: 'INSTITUTION_VERIFIED',
+  INSTITUTION_REJECTED: 'INSTITUTION_REJECTED',
   GENERAL: 'GENERAL',
+});
+
+const NOTIFICATION_CATEGORIES = Object.freeze({
+  CLAIMS: 'CLAIMS',
+  INSTITUTIONS: 'INSTITUTIONS',
+  ADMIN: 'ADMIN',
+  GENERAL: 'GENERAL',
+});
+
+const NOTIFICATION_STATUS = Object.freeze({
+  ACTIVE: 'ACTIVE',
+  REVOKED: 'REVOKED',
+});
+
+const MISSING_RESOURCE_STRATEGY = Object.freeze({
+  MARK_STALE: 'MARK_STALE',
+  DELETE: 'DELETE',
 });
 
 module.exports = {
   NOTIFICATION_TYPES,
+  NOTIFICATION_CATEGORIES,
+  NOTIFICATION_STATUS,
+  MISSING_RESOURCE_STRATEGY,
 };

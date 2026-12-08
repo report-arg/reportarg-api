@@ -83,6 +83,15 @@
     "/api/admin/reclamos/stats": {
       "get": {
         "description": "",
+        "parameters": [
+          {
+            "name": "ciudad",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK"
