@@ -19,9 +19,8 @@ function validarPerfil(datos, esInstitucion) {
   }
   if (!EMAIL_REGEX.test(email || '')) return 'Email inválido';
 
-  for (const [valor, etiqueta] of [[zona, 'La zona o barrio']]) {
-    if (!dentroDeRango(valor, 2, 100)) return `${etiqueta} debe tener entre 2 y 100 caracteres`;
-  }
+  // La zona es opcional para todos los roles: solo se limita su largo.
+  if (zona && String(zona).length > 100) return 'La zona o barrio no puede superar los 100 caracteres';
 
   if (esInstitucion) {
     for (const [valor, etiqueta] of [[provincia, 'La provincia'], [ciudad, 'La ciudad']]) {

@@ -542,6 +542,14 @@ Puede administrar:
 - apellido;
 - foto u otros datos personales habilitados.
 
+La zona o barrio es un dato opcional para todos los roles: el registro no
+la solicita mientras el campo esté deshabilitado en el frontend
+(`SHOW_ZONA_FIELD`), y `PATCH /api/auth/me/perfil` solo limita su largo a
+100 caracteres, sin exigirla.
+
+El administrador no opera sobre una ciudad (ver 53.3): su perfil no
+muestra ni envía provincia, ciudad ni zona.
+
 ## Cuenta y seguridad
 
 Puede gestionar:

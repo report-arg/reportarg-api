@@ -672,5 +672,62 @@ describe('Pruebas de Aislamiento Territorial y Reglas de Negocio', () => {
       expect(resPatch.status).toBe(400);
       expect(resPatch.body.codigo).toBe('RESIDENCIA_NO_EDITABLE');
     });
+
+    // Simula el perfil de un usuario para PATCH /api/auth/me/perfil.
+    function mockPerfil(perfil, actualizaciones) {
+      db.query.mockImplementation(async (sql, params) => {
+        if (typeof sql !== 'string') return [[]];
+        if (sql.includes('i.id_institucion') && sql.includes('FROM usuarios u')) {
+          return [[{ id_usuario: perfil.id, email: perfil.email, activo: 1, tipo_usuario: perfil.rol, id_ciudad: perfil.id_ciudad ?? null }]];
+        }
+        if (sql.includes('FROM usuarios u')) return [[perfil]];
+        if (sql.includes('SELECT tipo_usuario FROM usuarios')) return [[{ tipo_usuario: perfil.rol }]];
+        if (sql.includes('INSERT INTO ciudadanos')) actualizaciones.push(params);
+        return [[]];
+      });
+    }
+
+    test('La zona es opcional al actualizar el perfil ciudadano (PATCH /api/auth/me/perfil)', async () => {
+      const actualizaciones = [];
+      mockPerfil({
+        id: 1, email: 'c@test.com', rol: 'ciudadano', id_ciudad: 1, nombre_ciudadano: 'Ana', apellido: 'Pérez',
+        provincia: 'Entre Ríos', ciudad: 'Viale', provincia_declarada: 'Entre Ríos', ciudad_declarada: 'Viale', zona: null,
+      }, actualizaciones);
+
+      const res = await request(app)
+        .patch('/api/auth/me/perfil')
+        .set('Authorization', `Bearer ${generateTestToken(ROLES.CIUDADANO, 1)}`)
+        .send({ nombre: 'Ana', apellido: 'Pérez', email: 'c@test.com', provincia: 'Entre Ríos', ciudad: 'Viale', zona: '' });
+
+      expect(res.status).toBe(200);
+      expect(actualizaciones).toHaveLength(1);
+    });
+
+    test('La zona no puede superar los 100 caracteres (PATCH /api/auth/me/perfil)', async () => {
+      mockPerfil({
+        id: 1, email: 'c@test.com', rol: 'ciudadano', id_ciudad: 1, nombre_ciudadano: 'Ana', apellido: 'Pérez',
+        provincia: 'Entre Ríos', ciudad: 'Viale', provincia_declarada: 'Entre Ríos', ciudad_declarada: 'Viale', zona: null,
+      }, []);
+
+      const res = await request(app)
+        .patch('/api/auth/me/perfil')
+        .set('Authorization', `Bearer ${generateTestToken(ROLES.CIUDADANO, 1)}`)
+        .send({ nombre: 'Ana', apellido: 'Pérez', email: 'c@test.com', zona: 'x'.repeat(101) });
+
+      expect(res.status).toBe(400);
+    });
+
+    test('El administrador actualiza su perfil sin datos de residencia (PATCH /api/auth/me/perfil)', async () => {
+      const actualizaciones = [];
+      mockPerfil({ id: 7, email: 'admin@test.com', rol: 'admin', nombre_ciudadano: 'Laura', apellido: 'Gómez' }, actualizaciones);
+
+      const res = await request(app)
+        .patch('/api/auth/me/perfil')
+        .set('Authorization', `Bearer ${generateTestToken(ROLES.ADMIN, 7)}`)
+        .send({ nombre: 'Laura', apellido: 'Gómez', email: 'admin@test.com' });
+
+      expect(res.status).toBe(200);
+      expect(actualizaciones).toHaveLength(1);
+    });
   });
 });
