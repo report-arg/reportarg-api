@@ -23,14 +23,15 @@ const reclamoController = {
   async categoriasParaReclamo(req, res, next) {
     try {
       const data = await CategoriaModel.getParaReclamo();
-      const id_ciudad = req.query.id_ciudad || req.user?.id_ciudad || 1;
+      // Sin ciudad de contexto no se resuelve institución responsable (nunca se asume una ciudad fija)
+      const id_ciudad = Number(req.query.id_ciudad || req.user?.id_ciudad) || null;
 
-      const principal = await InstitucionModel.getPrincipalDeCiudad(id_ciudad);
+      const principal = id_ciudad ? await InstitucionModel.getPrincipalDeCiudad(id_ciudad) : null;
       const nombrePrincipal = principal?.nombre || null;
 
       const categoriasConInstitucion = await Promise.all(
         data.map(async (cat) => {
-          const direct = await InstitucionModel.getPorCategoriaYCiudad(cat.id, id_ciudad);
+          const direct = id_ciudad ? await InstitucionModel.getPorCategoriaYCiudad(cat.id, id_ciudad) : null;
           return {
             ...cat,
             institucion_responsable: direct?.nombre || nombrePrincipal

@@ -2,6 +2,7 @@ const path = require('path');
 const db = require('../config/db');
 const AuditoriaModel = require('../modules/admin/auditoriaModel');
 const SolicitudActivacionModel = require('../modules/admin/solicitudActivacionModel');
+const InstitutionModel = require('../modules/instituciones/institucionModel');
 
 // Fallback robusto en memoria con el dataset completo INDEC/Georef cargado
 const normalizeSearchKey = (value) =>
@@ -680,36 +681,7 @@ const cityService = {
             throw err;
           }
 
-          const [instRows] = await connection.query(
-            `SELECT i.id_institucion, i.nombre, i.id_ciudad, i.verificada, i.status, u.activo
-             FROM instituciones i
-             INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
-             WHERE i.id_institucion = ?
-             LIMIT 1`,
-            [idInstNum]
-          );
-          const inst = instRows && instRows[0] ? instRows[0] : null;
-
-          if (
-            !inst ||
-            Number(inst.id_ciudad) !== idNum ||
-            Number(inst.verificada) !== 1 ||
-            inst.status === 'rejected' ||
-            Number(inst.activo) !== 1
-          ) {
-            const err = new Error(
-              'La institución seleccionada debe pertenecer a esta ciudad, estar verificada y encontrarse activa.'
-            );
-            err.status = 400;
-            err.codigo = 'INSTITUCION_PRINCIPAL_INVALIDA';
-            throw err;
-          }
-
-          await connection.query(`UPDATE instituciones SET es_principal = 0 WHERE id_ciudad = ?`, [idNum]);
-          await connection.query(
-            `UPDATE instituciones SET es_principal = 1, puede_gestionar_reclamos = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
-            [idInstNum, idNum]
-          );
+          await InstitutionModel.setPrincipalDeCiudad(idNum, idInstNum, idAdmin, connection);
         }
 
         // Comprobar que exista una institución principal válida para la ciudad
@@ -722,6 +694,8 @@ const cityService = {
              AND i.verificada = 1
              AND (i.status IS NULL OR i.status = 'approved')
              AND u.activo = 1
+             AND COALESCE(u.email_verified, 1) = 1
+             AND COALESCE(i.puede_gestionar_reclamos, 1) = 1
            LIMIT 1`,
           [idNum]
         );
@@ -823,8 +797,8 @@ const cityService = {
   },
 
   /**
-   * Designa o reemplaza la institución principal de una ciudad asegurando que pertenezca a ella,
-   * esté verificada y activa.
+   * Designa o reemplaza la institución principal de una ciudad delegando en la vía única
+   * `InstitutionModel.setPrincipalDeCiudad` (validación, bloqueo, auditoría).
    */
   async designarInstitucionPrincipal({ idCiudad, idInstitucion, idAdmin = null }) {
     const idCiudadNum = Number(idCiudad);
@@ -841,95 +815,7 @@ const cityService = {
       throw err;
     }
 
-    const connection = await db.getConnection();
-    try {
-      await connection.beginTransaction();
-
-      const [ciudadRows] = await connection.query(
-        `SELECT id_ciudad, nombre, provincia, activa FROM ciudades WHERE id_ciudad = ? LIMIT 1`,
-        [idCiudadNum]
-      );
-      const ciudad = ciudadRows && ciudadRows[0] ? ciudadRows[0] : null;
-      if (!ciudad) {
-        const err = new Error('Ciudad no encontrada.');
-        err.status = 404;
-        throw err;
-      }
-
-      const [instRows] = await connection.query(
-        `SELECT i.id_institucion, i.nombre, i.id_ciudad, i.verificada, i.status, u.activo
-         FROM instituciones i
-         INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
-         WHERE i.id_institucion = ?
-         LIMIT 1`,
-        [idInstNum]
-      );
-      const inst = instRows && instRows[0] ? instRows[0] : null;
-      if (!inst) {
-        const err = new Error('Institución no encontrada.');
-        err.status = 404;
-        throw err;
-      }
-
-      if (Number(inst.id_ciudad) !== idCiudadNum) {
-        const err = new Error('La institución seleccionada no pertenece a esta ciudad.');
-        err.status = 400;
-        err.codigo = 'INSTITUCION_DE_OTRA_CIUDAD';
-        throw err;
-      }
-
-      if (Number(inst.verificada) !== 1 || inst.status === 'rejected' || Number(inst.activo) !== 1) {
-        const err = new Error(
-          'Solo una institución verificada, aprobada y activa puede ser designada como institución principal.'
-        );
-        err.status = 400;
-        err.codigo = 'INSTITUCION_PRINCIPAL_INVALIDA';
-        throw err;
-      }
-
-      const [prevPrincipalRows] = await connection.query(
-        `SELECT id_institucion, nombre FROM instituciones WHERE id_ciudad = ? AND es_principal = 1 LIMIT 1`,
-        [idCiudadNum]
-      );
-      const prevPrincipal = prevPrincipalRows && prevPrincipalRows[0] ? prevPrincipalRows[0] : null;
-
-      await connection.query(`UPDATE instituciones SET es_principal = 0 WHERE id_ciudad = ?`, [idCiudadNum]);
-      await connection.query(
-        `UPDATE instituciones SET es_principal = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
-        [idInstNum, idCiudadNum]
-      );
-
-      await AuditoriaModel.registrar(
-        {
-          idActor: idAdmin,
-          entidadTipo: 'ciudad',
-          entidadId: idCiudadNum,
-          accion: 'DESIGNAR_INSTITUCION_PRINCIPAL',
-          datosPrevios: prevPrincipal
-            ? { id_institucion: prevPrincipal.id_institucion, nombre: prevPrincipal.nombre }
-            : null,
-          datosNuevos: {
-            id_ciudad: idCiudadNum,
-            id_institucion: idInstNum,
-            institucion_nombre: inst.nombre,
-          },
-        },
-        connection
-      );
-
-      await connection.commit();
-      return {
-        id_ciudad: idCiudadNum,
-        ciudad_nombre: ciudad.nombre,
-        id_institucion_principal: idInstNum,
-        institucion_principal_nombre: inst.nombre,
-      };
-    } catch (err) {
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
+    return InstitutionModel.setPrincipalDeCiudad(idCiudadNum, idInstNum, idAdmin);
   },
 };
 

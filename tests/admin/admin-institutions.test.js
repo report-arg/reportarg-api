@@ -327,6 +327,55 @@ describe('Módulo de Administración de Instituciones y Solicitudes (ADMIN-01 �
     });
   });
 
+  describe('5b. Integridad de la institución principal', () => {
+    const conexion = (respuestas) => {
+      const conn = {
+        query: jest.fn(),
+        beginTransaction: jest.fn(),
+        commit: jest.fn(),
+        rollback: jest.fn(),
+        release: jest.fn(),
+      };
+      respuestas.forEach((r) => conn.query.mockResolvedValueOnce(r));
+      return conn;
+    };
+
+    test('no se puede rechazar una institución ya verificada → 409 y no se modifica nada', async () => {
+      mockDbQuery({ instById: { id: 8, nombre: 'Municipalidad', email: 'm@test.org', verificada: 1, es_principal: 1 } });
+
+      const res = await request(app)
+        .put('/api/admin/instituciones/8/rechazar')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ motivo: 'Motivo de prueba' });
+
+      expect(res.status).toBe(409);
+      expect(res.body.codigo).toBe('INSTITUCION_YA_VERIFICADA');
+      expect(db.getConnection).not.toHaveBeenCalled();
+    });
+
+    test('verificar con principal es atómico: si falla la designación se revierte todo', async () => {
+      mockDbQuery({ instById: { id: 7, id_ciudad: 3, nombre: 'Muni', email: 'm@test.org', verificada: 0 } });
+      const conn = conexion([
+        [{ affectedRows: 1 }], // UPDATE instituciones (verificar)
+        [{ affectedRows: 1 }], // UPDATE usuarios
+        [{ insertId: 1 }], // auditoría verificar
+        [[{ id_ciudad: 3, nombre: 'Paraná' }]], // bloqueo ciudad
+        [[{ id_institucion: 7, nombre: 'Muni', id_ciudad: 3, verificada: 1, status: 'approved', activo: 1, email_verificado: 0 }]], // email sin verificar
+      ]);
+      db.getConnection.mockResolvedValueOnce(conn);
+
+      const res = await request(app)
+        .put('/api/admin/instituciones/7/verificar')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ es_principal: true });
+
+      expect(res.status).toBe(400);
+      expect(res.body.codigo).toBe('INSTITUCION_PRINCIPAL_INVALIDA');
+      expect(conn.rollback).toHaveBeenCalled();
+      expect(conn.commit).not.toHaveBeenCalled();
+    });
+  });
+
   describe('6. Auditoría Administrativa (GET /api/admin/auditoria)', () => {
     test('permite al administrador consultar eventos de auditoría por entidad', async () => {
       mockDbQuery({

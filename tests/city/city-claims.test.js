@@ -404,6 +404,17 @@ describe('Pruebas de Aislamiento Territorial y Reglas de Negocio', () => {
         return [[]];
       });
 
+      // El alta con tope usa una conexión transaccional que comparte las respuestas simuladas
+      const conexionTransaccional = () => ({
+        query: db.query,
+        beginTransaction: jest.fn(),
+        commit: jest.fn(),
+        rollback: jest.fn(),
+        release: jest.fn(),
+      });
+      db.getConnection.mockImplementationOnce(async () => conexionTransaccional());
+      db.getConnection.mockImplementationOnce(async () => conexionTransaccional());
+
       const token = generateTestToken(ROLES.CIUDADANO, 1);
 
       // Agrega la 3ra ciudad de interés -> éxito (201)

@@ -52,14 +52,6 @@ const CiudadanoModel = {
     });
   },
 
-  async countCiudadesInteres(userId) {
-    const [rows] = await db.query(
-      'SELECT COUNT(*) AS total FROM ciudadano_ciudades_interes WHERE id_usuario = ?',
-      [userId]
-    );
-    return Number(rows?.[0]?.total || 0);
-  },
-
   async hasCiudadInteres(userId, idCiudad) {
     const [rows] = await db.query(
       'SELECT 1 FROM ciudadano_ciudades_interes WHERE id_usuario = ? AND id_ciudad = ? LIMIT 1',
@@ -68,11 +60,35 @@ const CiudadanoModel = {
     return Boolean(rows && rows[0]);
   },
 
-  async addCiudadInteres(userId, idCiudad) {
-    await db.query(
-      'INSERT INTO ciudadano_ciudades_interes (id_usuario, id_ciudad) VALUES (?, ?)',
-      [userId, idCiudad]
-    );
+  /**
+   * Agrega una ciudad de interés respetando el tope de forma atómica: bloquea la fila del usuario
+   * para que dos solicitudes simultáneas no superen el máximo. Devuelve false si el tope ya se alcanzó.
+   */
+  async addCiudadInteresConTope(userId, idCiudad, maximo) {
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query('SELECT id_usuario FROM usuarios WHERE id_usuario = ? FOR UPDATE', [userId]);
+      const [rows] = await connection.query(
+        'SELECT COUNT(*) AS total FROM ciudadano_ciudades_interes WHERE id_usuario = ?',
+        [userId]
+      );
+      if (Number(rows?.[0]?.total || 0) >= maximo) {
+        await connection.rollback();
+        return false;
+      }
+      await connection.query(
+        'INSERT INTO ciudadano_ciudades_interes (id_usuario, id_ciudad) VALUES (?, ?)',
+        [userId, idCiudad]
+      );
+      await connection.commit();
+      return true;
+    } catch (err) {
+      await connection.rollback();
+      throw err;
+    } finally {
+      connection.release();
+    }
   },
 
   async removeCiudadInteres(userId, idCiudad) {

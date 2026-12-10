@@ -70,26 +70,24 @@ const institutionController = {
         });
       }
 
-      await InstitutionModel.verificar(req.params.id, req.user?.id || null);
-
-      if (esPrincipalTarget && institucion.id_ciudad) {
-        await InstitutionModel.setPrincipalDeCiudad(institucion.id_ciudad, req.params.id, req.user?.id || null);
-      }
-
-      if (hayOperacionesPayload) {
-        await InstitutionModel.actualizarOperaciones(
-          req.params.id,
-          {
-            puede_gestionar_reclamos: gestionarReclamosTarget,
-            puede_publicar_comunicados: publicarComunicadosTarget,
-          },
-          req.user?.id || null
-        );
-      }
-
-      if (!esPrincipalTarget && gestionarReclamosTarget && Array.isArray(categorias)) {
-        await InstitutionModel.actualizarCategorias(req.params.id, categorias, req.user?.id || null);
-      }
+      // Verificación, principal, operaciones y categorías se aplican en una única transacción:
+      // si algún paso falla no queda la institución a medio configurar.
+      await InstitutionModel.verificarConfigurada(
+        req.params.id,
+        {
+          idCiudad: institucion.id_ciudad,
+          esPrincipal: esPrincipalTarget,
+          operaciones: hayOperacionesPayload
+            ? {
+                puede_gestionar_reclamos: gestionarReclamosTarget,
+                puede_publicar_comunicados: publicarComunicadosTarget,
+              }
+            : null,
+          categorias:
+            !esPrincipalTarget && gestionarReclamosTarget && Array.isArray(categorias) ? categorias : null,
+        },
+        req.user?.id || null
+      );
 
       // Bonus opcional: si se designa como institución principal de una ciudad inactiva y el admin lo solicita,
       // activar también la ciudad en el mismo paso reutilizando el flujo oficial de cityService.
@@ -133,7 +131,11 @@ const institutionController = {
       });
     } catch (err) {
       if (err.status) {
-        return res.status(err.status).json({ ok: false, mensaje: err.message });
+        return res.status(err.status).json({
+          ok: false,
+          mensaje: err.message,
+          ...(err.codigo ? { codigo: err.codigo } : {}),
+        });
       }
       next(err);
     }
@@ -150,6 +152,14 @@ const institutionController = {
       const institucion = await InstitutionModel.getById(req.params.id);
       if (!institucion) {
         return res.status(404).json({ ok: false, mensaje: 'Institución no encontrada' });
+      }
+
+      if (Number(institucion.verificada) === 1) {
+        return res.status(409).json({
+          ok: false,
+          codigo: 'INSTITUCION_YA_VERIFICADA',
+          mensaje: 'Una institución ya verificada no puede rechazarse. Para quitarle la operación usá la suspensión administrativa.',
+        });
       }
 
       const motivoLimpio = motivo.trim();
@@ -333,17 +343,6 @@ const institutionController = {
         return res.status(404).json({ ok: false, mensaje: 'Institución no encontrada' });
       }
 
-      if (
-        Number(institucion.verificada) !== 1 ||
-        institucion.status === 'rejected' ||
-        Number(institucion.activo) !== 1
-      ) {
-        return res.status(400).json({
-          ok: false,
-          mensaje: 'Solo una institución verificada, aprobada y activa puede ser designada como institución principal de su ciudad.',
-        });
-      }
-
       if (!institucion.id_ciudad) {
         return res.status(400).json({
           ok: false,
@@ -363,7 +362,11 @@ const institutionController = {
       });
     } catch (err) {
       if (err.status) {
-        return res.status(err.status).json({ ok: false, mensaje: err.message });
+        return res.status(err.status).json({
+          ok: false,
+          mensaje: err.message,
+          ...(err.codigo ? { codigo: err.codigo } : {}),
+        });
       }
       next(err);
     }

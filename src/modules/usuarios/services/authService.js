@@ -929,8 +929,20 @@ const authService = {
       throwError(400, 'Esta ciudad ya forma parte de tus ciudades de interés', 'CIUDAD_YA_AGREGADA');
     }
 
-    const total = await CiudadanoModel.countCiudadesInteres(userId);
-    if (total >= BUSINESS_RULES.CITIZEN_MAX_INTEREST_CITIES) {
+    let agregada;
+    try {
+      agregada = await CiudadanoModel.addCiudadInteresConTope(
+        userId,
+        idCiudad,
+        BUSINESS_RULES.CITIZEN_MAX_INTEREST_CITIES
+      );
+    } catch (err) {
+      if (err?.code === 'ER_DUP_ENTRY') {
+        throwError(400, 'Esta ciudad ya forma parte de tus ciudades de interés', 'CIUDAD_YA_AGREGADA');
+      }
+      throw err;
+    }
+    if (!agregada) {
       throwError(
         400,
         `Solo podés guardar hasta ${BUSINESS_RULES.CITIZEN_MAX_INTEREST_CITIES} ciudades adicionales de interés`,
@@ -938,7 +950,6 @@ const authService = {
       );
     }
 
-    await CiudadanoModel.addCiudadInteres(userId, idCiudad);
     return await this.getCiudadesInteres(userId, role);
   },
 

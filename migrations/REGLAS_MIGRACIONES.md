@@ -25,7 +25,7 @@ El **Baseline** de las bases de datos actuales está conformado por un historial
 
 **Importante:** Estas 7 migraciones representan el *baseline histórico reconocido de las bases actuales*. No se garantiza que, por sí solas y sin una inicialización previa de estructura, reconstruyan una base de datos vacía desde cero.
 
-Las numeraciones `005`, `007` y `010` correspondieron a scripts históricos de limpieza/prueba retirados del repositorio actual. Sus antecedentes permanecen disponibles en el historial de Git y estas numeraciones no deben reutilizarse. La próxima migración debe ser la `011`.
+Las numeraciones `005`, `007` y `010` correspondieron a scripts históricos de limpieza/prueba retirados del repositorio actual. Sus antecedentes permanecen disponibles en el historial de Git y estas numeraciones no deben reutilizarse. Después del baseline se aplicaron `011` a `016` (ciudades de interés, catálogo de localidades, auditoría e instituciones, seed de reclamos, notificaciones, solicitudes de activación de ciudad y operaciones por institución). Existen dos archivos `015_*` con propósitos distintos; se conservan así y deben aplicarse ambos. La última migración es la `016_operaciones_institucion.sql`; la próxima debe ser la `017`.
 
 Las **Migraciones Válidas** que componen el baseline histórico son:
 - `001_sprint4_schema_reclamos.sql` (Esquema y Backfill)
@@ -46,7 +46,7 @@ Los scripts SQL en `/migrations` **solo** deben contener los comandos propios de
 Por el momento (y hasta que se implemente el runner), el registro es **manual**:
 1. Ejecutar el script SQL de la migración en la base de datos.
 2. Si (y solo si) fue exitoso, ejecutar manualmente:
-   `INSERT INTO schema_migrations (migration_name) VALUES ('011_nueva_tabla.sql');`
+   `INSERT INTO schema_migrations (migration_name) VALUES ('017_nueva_tabla.sql');`
 
 #### 🚀 Mejora Futura: Runner Automático
 En el futuro, se implementará un runner (ej: `npm run migrate`) que automatice este proceso:
@@ -61,7 +61,7 @@ En el futuro, se implementará un runner (ej: `npm run migrate`) que automatice 
 ## 🏗️ Convención para Nuevas Migraciones
 
 1. **Nomenclatura**:
-   `011_descripcion_corta.sql` (Secuencial y descriptivo).
+   `017_descripcion_corta.sql` (Secuencial y descriptivo).
 2. **Idempotencia**:
    Intentar usar `CREATE TABLE IF NOT EXISTS` cuando sea posible, aunque el control real lo lleva la tabla `schema_migrations`.
 3. **Contenido Permitido**:

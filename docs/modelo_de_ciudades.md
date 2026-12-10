@@ -374,3 +374,13 @@ Toda implementación debe:
 - Mantener `main` sin cambios hasta que el equipo autorice su integración.
 
 Este documento es la referencia funcional del modelo de ciudades. Ante cualquier duda de implementación, primero se deben verificar las reglas aquí definidas y el comportamiento actual del sistema antes de introducir nuevas decisiones.
+
+## 17. Decisiones técnicas de implementación
+
+- **Estados de ciudad:** se implementan `activa` e `inactiva` en `ciudades.activa`. `pending` y `rejected` no son estados de la ciudad: se representan en `solicitudes_activacion_ciudad.estado` (`pendiente`, `aprobada`, `rechazada`), lo que conserva el historial de rechazos.
+- **Institución principal:** hay una única vía para designarla (`InstitutionModel.setPrincipalDeCiudad`). Valida pertenencia a la ciudad, verificación, estado aprobado, usuario activo y email verificado; bloquea la fila de la ciudad (`FOR UPDATE`) dentro de la transacción para evitar designaciones concurrentes, habilita la gestión de reclamos, limpia categorías especializadas previas y audita el cambio.
+- **Rechazo vs. suspensión:** el rechazo solo aplica a instituciones pendientes de verificación. Una institución ya verificada no se rechaza: se suspende, y la principal de una ciudad activa no puede suspenderse sin designar antes otra.
+- **Aprobación de instituciones:** la verificación y su configuración inicial (principal, operaciones, categorías) se aplican en una sola transacción. La activación opcional de la ciudad es un paso posterior que valida sus propios requisitos; si falla, la institución queda correctamente verificada y la ciudad inactiva.
+- **Asignación de reclamos:** solo considera ciudades activas e instituciones con la operación de reclamos habilitada; si hay más de una especializada, el resultado es determinista (menor identificador). Sin ciudad de contexto no se resuelve ninguna institución.
+- **Ciudades de interés:** el tope de tres se aplica de forma atómica bloqueando la fila del ciudadano.
+- **Fuera de alcance por ahora:** cambio de ciudad de residencia, solicitud de operaciones y categorías por parte de la institución (hoy solo las asigna el administrador) y modo visitante sin sesión en reclamos y mapa.

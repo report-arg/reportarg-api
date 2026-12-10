@@ -209,9 +209,13 @@ describe('Módulo de Administración Territorial de Ciudades (ADMIN-01 — Etapa
       const mockConn = {
         query: jest.fn()
           .mockResolvedValueOnce([[{ id_ciudad: 2, nombre: 'Paraná', provincia: 'Entre Ríos', activa: 0 }]]) // SELECT ciudad FOR UPDATE
-          .mockResolvedValueOnce([[{ id_institucion: 25, nombre: 'Municipalidad de Paraná', id_ciudad: 2, verificada: 1, status: 'approved', activo: 1 }]]) // SELECT inst
+          .mockResolvedValueOnce([[{ id_ciudad: 2, nombre: 'Paraná' }]]) // designación: bloqueo de ciudad
+          .mockResolvedValueOnce([[{ id_institucion: 25, nombre: 'Municipalidad de Paraná', id_ciudad: 2, verificada: 1, status: 'approved', activo: 1, email_verificado: 1 }]]) // SELECT inst
+          .mockResolvedValueOnce([[]]) // principal previa
           .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE es_principal = 0
           .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE es_principal = 1
+          .mockResolvedValueOnce([{ affectedRows: 0 }]) // DELETE categorías
+          .mockResolvedValueOnce([{ insertId: 100 }]) // auditoría designación
           .mockResolvedValueOnce([[{ id_institucion: 25, nombre: 'Municipalidad de Paraná' }]]) // comprobar principal
           .mockResolvedValueOnce([{ affectedRows: 1 }]) // UPDATE ciudades SET activa = 1
           .mockResolvedValueOnce([{ affectedRows: 4 }]) // UPDATE usuarios residentes con id_ciudad = NULL
@@ -281,10 +285,11 @@ describe('Módulo de Administración Territorial de Ciudades (ADMIN-01 — Etapa
       const mockConn = {
         query: jest.fn()
           .mockResolvedValueOnce([[{ id_ciudad: 1, nombre: 'Viale', provincia: 'Entre Ríos', activa: 1 }]]) // ciudad
-          .mockResolvedValueOnce([[{ id_institucion: 12, nombre: 'Secretaría General de Viale', id_ciudad: 1, verificada: 1, status: 'approved', activo: 1 }]]) // nueva inst
+          .mockResolvedValueOnce([[{ id_institucion: 12, nombre: 'Secretaría General de Viale', id_ciudad: 1, verificada: 1, status: 'approved', activo: 1, email_verificado: 1 }]]) // nueva inst
           .mockResolvedValueOnce([[{ id_institucion: 10, nombre: 'Municipalidad de Viale' }]]) // principal previa
           .mockResolvedValueOnce([{ affectedRows: 1 }]) // es_principal = 0
           .mockResolvedValueOnce([{ affectedRows: 1 }]) // es_principal = 1
+          .mockResolvedValueOnce([{ affectedRows: 0 }]) // DELETE categorías
           .mockResolvedValueOnce([{ insertId: 103 }]), // auditoría
         beginTransaction: jest.fn(),
         commit: jest.fn(),

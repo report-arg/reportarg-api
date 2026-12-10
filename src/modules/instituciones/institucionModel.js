@@ -253,10 +253,11 @@ const InstitutionModel = {
     return inst;
   },
 
-  async verificar(id, idAdmin = null) {
-    const connection = await db.getConnection();
+  async verificar(id, idAdmin = null, externalConnection = null) {
+    const own = !externalConnection;
+    const connection = externalConnection || (await db.getConnection());
     try {
-      await connection.beginTransaction();
+      if (own) await connection.beginTransaction();
 
       const [result] = await connection.query(`
         UPDATE instituciones
@@ -288,8 +289,37 @@ const InstitutionModel = {
         connection
       );
 
-      await connection.commit();
+      if (own) await connection.commit();
       return result ? result.affectedRows : 1;
+    } catch (err) {
+      if (own) await connection.rollback();
+      throw err;
+    } finally {
+      if (own) connection.release();
+    }
+  },
+
+  /**
+   * Verifica una institución y aplica en la misma transacción su configuración inicial
+   * (principal de la ciudad, operaciones y categorías). Todo se confirma o nada se aplica.
+   */
+  async verificarConfigurada(id, { idCiudad = null, esPrincipal = false, operaciones = null, categorias = null } = {}, idAdmin = null) {
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+
+      await this.verificar(id, idAdmin, connection);
+      if (esPrincipal && idCiudad) {
+        await this.setPrincipalDeCiudad(idCiudad, id, idAdmin, connection);
+      }
+      if (operaciones) {
+        await this.actualizarOperaciones(id, operaciones, idAdmin, connection);
+      }
+      if (Array.isArray(categorias)) {
+        await this.actualizarCategorias(id, categorias, idAdmin, connection);
+      }
+
+      await connection.commit();
     } catch (err) {
       await connection.rollback();
       throw err;
@@ -307,6 +337,7 @@ const InstitutionModel = {
       const [result] = await connection.query(`
         UPDATE instituciones
         SET verificada = 0,
+            es_principal = 0,
             status = 'rejected',
             motivo_rechazo = ?,
             fecha_rechazo = NOW(),
@@ -372,11 +403,14 @@ const InstitutionModel = {
       `SELECT i.id_institucion AS id, i.nombre
        FROM instituciones i
        INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
+       INNER JOIN ciudades c ON c.id_ciudad = i.id_ciudad AND c.activa = 1
        WHERE i.id_ciudad = ?
          AND i.es_principal = 1
          AND i.verificada = 1
          AND i.status = 'approved'
          AND u.activo = 1
+         AND COALESCE(u.email_verified, 1) = 1
+         AND COALESCE(i.puede_gestionar_reclamos, 1) = 1
        LIMIT 1`,
       [idCiudad]
     );
@@ -394,12 +428,15 @@ const InstitutionModel = {
        FROM instituciones i
        INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
        INNER JOIN institucion_categorias ic ON ic.id_institucion = i.id_institucion
+       INNER JOIN ciudades c ON c.id_ciudad = i.id_ciudad AND c.activa = 1
        WHERE ic.id_categoria = ?
          AND i.id_ciudad = ?
          AND i.verificada = 1
          AND i.status = 'approved'
          AND u.activo = 1
+         AND COALESCE(u.email_verified, 1) = 1
          AND COALESCE(i.puede_gestionar_reclamos, 1) = 1
+       ORDER BY i.es_principal ASC, i.id_institucion ASC
        LIMIT 1`,
       [idCategoria, idCiudad]
     );
@@ -408,28 +445,73 @@ const InstitutionModel = {
 
 
   /**
-   * Define la institución principal de una ciudad asegurando unicidad y validez en transacción (HU-05 / ADMIN-01)
+   * Única vía para designar la institución principal de una ciudad (HU-05 / ADMIN-01).
+   * Valida que la institución pertenezca a la ciudad y esté verificada, aprobada, activa y con
+   * email verificado; bloquea la ciudad para evitar designaciones concurrentes, habilita la gestión
+   * de reclamos y registra la auditoría. Acepta una conexión externa para integrarse a otra transacción.
    */
-  async setPrincipalDeCiudad(idCiudad, idInstitucion, idAdmin = null) {
-    const connection = await db.getConnection();
-    try {
-      await connection.beginTransaction();
+  async setPrincipalDeCiudad(idCiudad, idInstitucion, idAdmin = null, externalConnection = null) {
+    const fallar = (status, mensaje, codigo = null) => {
+      const err = new Error(mensaje);
+      err.status = status;
+      if (codigo) err.codigo = codigo;
+      return err;
+    };
 
-      await connection.query(
-        `UPDATE instituciones SET es_principal = 0 WHERE id_ciudad = ?`,
+    const own = !externalConnection;
+    const connection = externalConnection || (await db.getConnection());
+    try {
+      if (own) await connection.beginTransaction();
+
+      const [ciudadRows] = await connection.query(
+        `SELECT id_ciudad, nombre FROM ciudades WHERE id_ciudad = ? FOR UPDATE`,
         [idCiudad]
       );
-      const [result] = await connection.query(
+      const ciudad = ciudadRows && ciudadRows[0] ? ciudadRows[0] : null;
+      if (!ciudad) throw fallar(404, 'Ciudad no encontrada.');
+
+      const [instRows] = await connection.query(
+        `SELECT i.id_institucion, i.nombre, i.id_ciudad, i.verificada, i.status, u.activo,
+                COALESCE(u.email_verified, 1) AS email_verificado
+         FROM instituciones i
+         INNER JOIN usuarios u ON u.id_usuario = i.id_usuario
+         WHERE i.id_institucion = ?
+         FOR UPDATE`,
+        [idInstitucion]
+      );
+      const inst = instRows && instRows[0] ? instRows[0] : null;
+      if (!inst) throw fallar(404, 'Institución no encontrada.');
+      if (Number(inst.id_ciudad) !== Number(idCiudad)) {
+        throw fallar(400, 'La institución seleccionada no pertenece a esta ciudad.', 'INSTITUCION_DE_OTRA_CIUDAD');
+      }
+      if (
+        Number(inst.verificada) !== 1 ||
+        (inst.status && inst.status !== 'approved') ||
+        Number(inst.activo) !== 1 ||
+        Number(inst.email_verificado) !== 1
+      ) {
+        throw fallar(
+          400,
+          'Solo una institución verificada, aprobada y activa puede ser designada como institución principal.',
+          'INSTITUCION_PRINCIPAL_INVALIDA'
+        );
+      }
+
+      const [prevRows] = await connection.query(
+        `SELECT id_institucion, nombre FROM instituciones WHERE id_ciudad = ? AND es_principal = 1 LIMIT 1`,
+        [idCiudad]
+      );
+      const previa = prevRows && prevRows[0] ? prevRows[0] : null;
+
+      await connection.query(`UPDATE instituciones SET es_principal = 0 WHERE id_ciudad = ?`, [idCiudad]);
+      await connection.query(
         `UPDATE instituciones SET es_principal = 1, puede_gestionar_reclamos = 1 WHERE id_institucion = ? AND id_ciudad = ?`,
         [idInstitucion, idCiudad]
       );
 
       // La institución principal cubre automáticamente todas las categorías sin especialista asignado;
       // limpiar posibles categorías manuales previas evita conflictos con futuras especializadas.
-      await connection.query(
-        `DELETE FROM institucion_categorias WHERE id_institucion = ?`,
-        [idInstitucion]
-      );
+      await connection.query(`DELETE FROM institucion_categorias WHERE id_institucion = ?`, [idInstitucion]);
 
       await AuditoriaModel.registrar(
         {
@@ -437,18 +519,28 @@ const InstitutionModel = {
           entidadTipo: 'ciudad',
           entidadId: Number(idCiudad),
           accion: 'DESIGNAR_INSTITUCION_PRINCIPAL',
-          datosNuevos: { id_ciudad: Number(idCiudad), id_institucion: Number(idInstitucion) },
+          datosPrevios: previa ? { id_institucion: previa.id_institucion, nombre: previa.nombre } : null,
+          datosNuevos: {
+            id_ciudad: Number(idCiudad),
+            id_institucion: Number(idInstitucion),
+            institucion_nombre: inst.nombre,
+          },
         },
         connection
       );
 
-      await connection.commit();
-      return result ? result.affectedRows : 1;
+      if (own) await connection.commit();
+      return {
+        id_ciudad: Number(idCiudad),
+        ciudad_nombre: ciudad.nombre,
+        id_institucion_principal: Number(idInstitucion),
+        institucion_principal_nombre: inst.nombre,
+      };
     } catch (err) {
-      await connection.rollback();
+      if (own) await connection.rollback();
       throw err;
     } finally {
-      connection.release();
+      if (own) connection.release();
     }
   },
 
@@ -456,7 +548,7 @@ const InstitutionModel = {
    * Actualiza las categorías autorizadas de una institución validando que otra institución activa
    * de la misma ciudad no posea ya esa categoría especializada (ADMIN-01 Sección 7).
    */
-  async actualizarCategorias(idInstitucion, categoriasIds = [], idAdmin = null) {
+  async actualizarCategorias(idInstitucion, categoriasIds = [], idAdmin = null, externalConnection = null) {
     const cleanIds = Array.from(
       new Set(
         (Array.isArray(categoriasIds) ? categoriasIds : [])
@@ -465,9 +557,10 @@ const InstitutionModel = {
       )
     );
 
-    const connection = await db.getConnection();
+    const own = !externalConnection;
+    const connection = externalConnection || (await db.getConnection());
     try {
-      await connection.beginTransaction();
+      if (own) await connection.beginTransaction();
 
       const [[inst]] = await connection.query(
         `SELECT id_institucion, id_ciudad, nombre, verificada, status
@@ -560,13 +653,13 @@ const InstitutionModel = {
         connection
       );
 
-      await connection.commit();
+      if (own) await connection.commit();
       return cleanIds;
     } catch (err) {
-      await connection.rollback();
+      if (own) await connection.rollback();
       throw err;
     } finally {
-      connection.release();
+      if (own) connection.release();
     }
   },
 
@@ -577,7 +670,8 @@ const InstitutionModel = {
   async actualizarOperaciones(
     idInstitucion,
     { puede_gestionar_reclamos, puede_publicar_comunicados },
-    idAdmin = null
+    idAdmin = null,
+    externalConnection = null
   ) {
     const gestionarReclamos = Boolean(puede_gestionar_reclamos);
     const publicarComunicados = Boolean(puede_publicar_comunicados);
@@ -589,9 +683,10 @@ const InstitutionModel = {
       throw err;
     }
 
-    const connection = await db.getConnection();
+    const own = !externalConnection;
+    const connection = externalConnection || (await db.getConnection());
     try {
-      await connection.beginTransaction();
+      if (own) await connection.beginTransaction();
 
       const [[inst]] = await connection.query(
         `SELECT id_institucion, es_principal,
@@ -651,16 +746,16 @@ const InstitutionModel = {
         connection
       );
 
-      await connection.commit();
+      if (own) await connection.commit();
       return {
         puede_gestionar_reclamos: gestionarReclamos,
         puede_publicar_comunicados: publicarComunicados,
       };
     } catch (err) {
-      await connection.rollback();
+      if (own) await connection.rollback();
       throw err;
     } finally {
-      connection.release();
+      if (own) connection.release();
     }
   },
 
