@@ -83,17 +83,23 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
+// Con Google o Facebook el correo lo aporta el proveedor y no hay contraseña
+const CAMPOS_CREDENCIALES = ['email', 'password'];
+
+const camposRequeridos = (body, fields) =>
+  body.social ? fields.filter((field) => !CAMPOS_CREDENCIALES.includes(field)) : fields;
+
 const registerCitizen = async (req, res, next) => {
-  const missingFields = findMissingFields(req.body, ['nombre', 'apellido', 'email', 'password', 'provincia', 'ciudad']);
+  const missingFields = findMissingFields(req.body, camposRequeridos(req.body, ['nombre', 'apellido', 'email', 'password', 'provincia', 'ciudad']));
   if (missingFields.length > 0) {
     return res.status(400).json({ error: `Faltan campos requeridos: ${missingFields.join(', ')}` });
   }
 
-  if (!emailRegex.test(String(req.body.email).trim())) {
+  if (!req.body.social && !emailRegex.test(String(req.body.email).trim())) {
     return res.status(400).json({ error: 'El email no tiene un formato válido' });
   }
 
-  const passwordError = validatePasswordStrength(req.body.password);
+  const passwordError = req.body.social ? null : validatePasswordStrength(req.body.password);
   if (passwordError) {
     return res.status(400).json({ error: passwordError });
   }
@@ -102,7 +108,7 @@ const registerCitizen = async (req, res, next) => {
     const result = await authService.registerCitizen(req.body);
     return res.status(201).json({
       ok: true,
-      message: 'Usuario registrado. Por favor verifica tu email.',
+      message: req.body.social ? 'Usuario registrado.' : 'Usuario registrado. Por favor verifica tu email.',
       ciudad_activa: result?.ciudad_activa ?? false,
       ciudad_residencia: result?.ciudad_residencia ?? null,
       data: result || null,
@@ -120,16 +126,16 @@ const registerCitizen = async (req, res, next) => {
 };
 
 const registerInstitution = async (req, res, next) => {
-  const missingFields = findMissingFields(req.body, ['contactName', 'email', 'password', 'institutionName', 'cuit', 'institutionType', 'phone', 'provincia', 'ciudad', 'address']);
+  const missingFields = findMissingFields(req.body, camposRequeridos(req.body, ['contactName', 'email', 'password', 'institutionName', 'cuit', 'institutionType', 'phone', 'provincia', 'ciudad', 'address']));
   if (missingFields.length > 0) {
     return res.status(400).json({ error: `Faltan campos requeridos: ${missingFields.join(', ')}` });
   }
 
-  if (!emailRegex.test(String(req.body.email).trim())) {
+  if (!req.body.social && !emailRegex.test(String(req.body.email).trim())) {
     return res.status(400).json({ error: 'El email no tiene un formato válido' });
   }
 
-  const passwordError = validatePasswordStrength(req.body.password);
+  const passwordError = req.body.social ? null : validatePasswordStrength(req.body.password);
   if (passwordError) {
     return res.status(400).json({ error: passwordError });
   }
@@ -146,7 +152,7 @@ const registerInstitution = async (req, res, next) => {
     const result = await authService.registerInstitution(req.body);
     return res.status(201).json({
       ok: true,
-      message: 'Institución registrada. Por favor verifica el email.',
+      message: req.body.social ? 'Institución registrada.' : 'Institución registrada. Por favor verifica el email.',
       ciudad_activa: result?.ciudad_activa ?? false,
       ciudad_residencia: result?.ciudad_residencia ?? null,
       data: result || null,

@@ -140,6 +140,10 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
   });
 
   describe('POST /api/auth/social-login (Validación con proveedor externo)', () => {
+    beforeEach(() => {
+      process.env.GOOGLE_CLIENT_ID = 'test-google-id';
+    });
+
     test('Bloquea intento de login social enviando solo datos del cliente sin token del proveedor (401)', async () => {
       const res = await request(app)
         .post('/api/auth/social-login')
@@ -180,6 +184,7 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
         status: 200,
         json: async () => ({
           sub: 'google-123',
+          aud: 'test-google-id',
           email: 'atacante@gmail.com',
           email_verified: 'true',
           name: 'Atacante',
@@ -205,6 +210,7 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
         status: 200,
         json: async () => ({
           sub: 'google-999',
+          aud: 'test-google-id',
           email: 'suspendido@test.com',
           email_verified: true,
           name: 'Usuario Suspendido',
@@ -240,6 +246,7 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
         status: 200,
         json: async () => ({
           sub: 'google-777',
+          aud: 'test-google-id',
           email: 'vecino@test.com',
           email_verified: 'true',
           name: 'Vecino Verificado',
@@ -264,7 +271,9 @@ describe('Auth - Login, Social Login & Refresh Security', () => {
         institucion_verificada: null,
         institucion_status: null,
       }]]);
-      // 4. saveRefreshToken
+      // 4. residencia declarada
+      db.query.mockResolvedValueOnce([[{ nombre: 'Vecino', apellido: 'Verificado', ciudad: 'Paraná' }]]);
+      // 5. saveRefreshToken
       db.query.mockResolvedValueOnce([{ insertId: 10 }]);
 
       const res = await request(app)

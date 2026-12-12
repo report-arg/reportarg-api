@@ -62,6 +62,7 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
     jest.clearAllMocks();
     process.env.JWT_SECRET = 'test-jwt-secret';
     process.env.JWT_REFRESH_SECRET = 'test-refresh-secret';
+    process.env.GOOGLE_CLIENT_ID = 'test-google-id';
   });
 
   afterEach(() => {
@@ -317,13 +318,14 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
     });
   });
 
-  describe('socialLogin — protección contra pre-account takeover y creación de perfil ciudadano', () => {
+  describe('socialLogin — protección contra pre-account takeover y alta solo desde el registro', () => {
     test('sobrescribe contraseña/OTP al reclamar un borrador local no verificado mediante Google', async () => {
       global.fetch = jest.fn().mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => ({
           sub: 'google-555',
+          aud: 'test-google-id',
           email: 'victima@gmail.com',
           email_verified: true,
           name: 'Víctima Real',
@@ -343,7 +345,9 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       db.query.mockResolvedValueOnce([{ affectedRows: 1 }]);
       // 3. getProfileData
       db.query.mockResolvedValueOnce([[{ nombre: 'Víctima Real', foto: null, id_institucion: null }]]);
-      // 4. saveRefreshToken
+      // 4. residencia declarada
+      db.query.mockResolvedValueOnce([[{ nombre: 'Víctima', apellido: 'Real', ciudad: 'Paraná' }]]);
+      // 5. saveRefreshToken
       db.query.mockResolvedValueOnce([{ insertId: 1 }]);
 
       const result = await authService.socialLogin({
@@ -360,36 +364,106 @@ describe('Auth — Registro Institucional, Verificación OTP, Logout, Social Tak
       expect(claimParams[2]).toBe(44);
     });
 
-    test('crea fila en tabla ciudadanos dentro de transacción para usuario social nuevo', async () => {
+    const simularGoogle = (extra = {}) => {
       global.fetch = jest.fn().mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => ({
           sub: 'google-888',
+          aud: 'test-google-id',
           email: 'nuevo@gmail.com',
           email_verified: true,
           name: 'Lucía Fernández',
+          ...extra,
         }),
       });
+    };
+    const social = { provider: 'google', idToken: 'valid.google.jwt' };
+    const datosCiudadano = {
+      nombre: 'Lucía',
+      apellido: 'Fernández',
+      provincia: 'Entre Ríos',
+      ciudad: 'Paraná',
+      social,
+    };
 
-      const conn = createMockConnection();
-      db.query
-        .mockResolvedValueOnce([[]]) // findUserByEmail -> no existe
-        .mockResolvedValueOnce([{ insertId: 2 }]); // saveRefreshToken
-      db.getConnection.mockResolvedValueOnce(conn);
+    test('iniciar sesión sin cuenta previa no la crea (404)', async () => {
+      simularGoogle();
+      db.query.mockResolvedValueOnce([[]]); // findUserByEmail -> no existe
 
-      const result = await authService.socialLogin({
-        provider: 'google',
-        providerToken: 'valid.google.jwt',
+      await expect(
+        authService.socialLogin({ provider: 'google', providerToken: 'valid.google.jwt' })
+      ).rejects.toMatchObject({ status: 404, codigo: 'CUENTA_NO_REGISTRADA' });
+      expect(db.getConnection).not.toHaveBeenCalled();
+    });
+
+    test('rechaza un token de Google emitido para otra aplicación (401)', async () => {
+      simularGoogle({ aud: 'otra-app' });
+
+      await expect(
+        authService.socialLogin({ provider: 'google', providerToken: 'valid.google.jwt' })
+      ).rejects.toMatchObject({ status: 401, codigo: 'TOKEN_PROVEEDOR_INVALIDO' });
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
+    test('rechaza un token de Facebook emitido para otra aplicación (401)', async () => {
+      process.env.FACEBOOK_CLIENT_ID = 'test-facebook-id';
+      global.fetch = jest.fn().mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ id: 'otra-app' }),
       });
 
-      expect(result.user.id).toBe(101);
-      expect(result.user.nombre).toBe('Lucía Fernández');
+      await expect(
+        authService.socialLogin({ provider: 'facebook', providerToken: 'token-ajeno' })
+      ).rejects.toMatchObject({ status: 401, codigo: 'TOKEN_PROVEEDOR_INVALIDO' });
+      expect(db.query).not.toHaveBeenCalled();
+    });
+
+    test('una cuenta social sin residencia no recibe sesión hasta completarla', async () => {
+      simularGoogle();
+      db.query
+        .mockResolvedValueOnce([[{ id_usuario: 7, email: 'nuevo@gmail.com', activo: 1, email_verified: 1, tipo_usuario: 'ciudadano' }]])
+        .mockResolvedValueOnce([{ affectedRows: 1 }]) // updateSocialAuth
+        .mockResolvedValueOnce([[{ nombre: 'Lucía Fernández', id_institucion: null }]]) // getProfileData
+        .mockResolvedValueOnce([[{ nombre: 'Lucía', apellido: 'Fernández', ciudad: null }]]); // ciudadanos
+
+      const result = await authService.socialLogin({ provider: 'google', providerToken: 'valid.google.jwt' });
+
+      expect(result.requiere_residencia).toBe(true);
+      expect(result.accessToken).toBeUndefined();
+    });
+
+    test('el registro con Google usa el correo del proveedor, sin código de verificación', async () => {
+      simularGoogle();
+      const conn = createMockConnection();
+      db.query.mockResolvedValueOnce([[]]); // findUserByEmail
+      db.getConnection.mockResolvedValueOnce(conn);
+      cityService.findActiveCity.mockResolvedValueOnce(3);
+
+      const result = await authService.registerCitizen({ ...datosCiudadano, email: 'otro@correo.com' });
+
+      expect(result.ciudad_activa).toBe(true);
       expect(conn.commit).toHaveBeenCalledTimes(1);
-      // Confirmar INSERT en usuarios y en ciudadanos
-      expect(conn.query.mock.calls[0][0]).toMatch(/INSERT INTO usuarios/i);
-      expect(conn.query.mock.calls[1][0]).toMatch(/INSERT INTO ciudadanos/i);
-      expect(conn.query.mock.calls[1][1]).toEqual([101, 'Lucía', 'Fernández', null, null, null]);
+      const [sqlUsuario, paramsUsuario] = conn.query.mock.calls[0];
+      expect(sqlUsuario).toMatch(/INSERT INTO usuarios/i);
+      expect(paramsUsuario[0]).toBe('nuevo@gmail.com');
+      expect(paramsUsuario[2]).toBe(1); // email verificado por el proveedor
+      expect(paramsUsuario[5]).toBe('google');
+      expect(emailService.enviarCodigoVerificacion).not.toHaveBeenCalled();
+    });
+
+    test('el registro con Google avisa si la cuenta ya existe', async () => {
+      simularGoogle();
+      db.query
+        .mockResolvedValueOnce([[{ id_usuario: 7, email: 'nuevo@gmail.com', activo: 1, email_verified: 1, tipo_usuario: 'ciudadano' }]])
+        .mockResolvedValueOnce([[{ ciudad: 'Paraná' }]]);
+
+      await expect(authService.registerCitizen(datosCiudadano)).rejects.toMatchObject({
+        status: 400,
+        codigo: 'CUENTA_YA_REGISTRADA',
+      });
+      expect(db.getConnection).not.toHaveBeenCalled();
     });
   });
 
