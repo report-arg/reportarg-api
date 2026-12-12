@@ -105,6 +105,7 @@ describe('Módulo de Administración Territorial de Ciudades (ADMIN-01 — Etapa
         activas: 1,
         inactivas: 1,
         sin_principal: 1,
+        solicitudes_pendientes: 0,
         activas_sin_principal: 0,
       });
 

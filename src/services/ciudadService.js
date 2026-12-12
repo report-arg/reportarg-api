@@ -520,6 +520,7 @@ const cityService = {
       inactivas: todas.filter((c) => c.activa === 0).length,
       sin_principal: todas.filter((c) => !c.id_institucion_principal).length,
       activas_sin_principal: todas.filter((c) => c.activa === 1 && !c.id_institucion_principal).length,
+      solicitudes_pendientes: solicitudesPendientesPorCiudad.size,
     };
 
     let filtradas = todas;
