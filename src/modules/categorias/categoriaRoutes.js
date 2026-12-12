@@ -3,6 +3,8 @@ const router  = express.Router();
 const ctrl    = require('./categoriaController');
 
 router.get('/',                    ctrl.listar);
+router.get('/siguiente-orden',     ctrl.siguienteOrden);
+router.put('/reordenar',           ctrl.reordenar);
 router.get('/:id/asignacion',       ctrl.obtenerAsignacion);
 router.get('/:id',                 ctrl.obtener);
 router.post('/',          ctrl.crear);

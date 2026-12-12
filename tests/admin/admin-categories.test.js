@@ -314,4 +314,65 @@ describe('Módulo Administrativo de Categorías (ADMIN-01 — Etapa 5)', () => {
       expect(res.body.mensaje).toMatch(/eliminada correctamente/i);
     });
   });
+  describe('Orden y búsqueda de categorías', () => {
+    test('GET /siguiente-orden devuelve MAX(orden) + 1', async () => {
+      mockDbQuery({
+        extra: (sql) => (sql.includes('MAX(orden)') ? [[{ siguiente: 12 }]] : [[]]),
+      });
+      const res = await request(app)
+        .get('/api/admin/categorias/siguiente-orden')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.siguiente).toBe(12);
+    });
+
+    test('la búsqueda filtra solo por nombre y código (no por descripción)', async () => {
+      let consulta = '';
+      mockDbQuery({
+        extra: (sql) => {
+          if (sql.includes('FROM categorias c')) consulta = sql;
+          return [[]];
+        },
+      });
+      await request(app)
+        .get('/api/admin/categorias?busqueda=aler')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(consulta).toContain('c.nombre LIKE ?');
+      expect(consulta).toContain('c.codigo LIKE ?');
+      expect(consulta).not.toContain('c.descripcion LIKE');
+      expect(consulta).toContain('ORDER BY c.orden ASC, c.nombre ASC');
+    });
+
+    test('PUT /reordenar rechaza listas inválidas → 400', async () => {
+      mockDbQuery();
+      const res = await request(app)
+        .put('/api/admin/categorias/reordenar')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ ids: [1, 1] });
+      expect(res.status).toBe(400);
+    });
+
+    test('PUT /reordenar rechaza si la lista no coincide con las categorías actuales → 409', async () => {
+      mockDbQuery({
+        extra: (sql) => (sql.includes('FROM categorias c') ? [[{ id: 1 }, { id: 2 }]] : [[]]),
+      });
+      const res = await request(app)
+        .put('/api/admin/categorias/reordenar')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ ids: [1] });
+      expect(res.status).toBe(409);
+    });
+
+    test('PUT /reordenar con la lista completa reasigna 1..N → 200', async () => {
+      mockDbQuery({
+        extra: (sql) => (sql.includes('FROM categorias c') ? [[{ id: 1 }, { id: 2 }]] : [[]]),
+      });
+      const res = await request(app)
+        .put('/api/admin/categorias/reordenar')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ ids: [2, 1] });
+      expect(res.status).toBe(200);
+      expect(res.body.ok).toBe(true);
+    });
+  });
 });

@@ -50,8 +50,8 @@ const CategoryModel = {
 
     if (busqueda && busqueda.trim()) {
       const term = `%${busqueda.trim()}%`;
-      query += ` AND (c.nombre LIKE ? OR c.codigo LIKE ? OR c.descripcion LIKE ?)`;
-      params.push(term, term, term);
+      query += ` AND (c.nombre LIKE ? OR c.codigo LIKE ?)`;
+      params.push(term, term);
     }
 
     query += ` ORDER BY c.orden ASC, c.nombre ASC`;
@@ -79,6 +79,27 @@ const CategoryModel = {
     if (rows.length === 0) return 'CAT-001';
     const ultimoId = rows[0].id_categoria + 1;
     return `CAT-${String(ultimoId).padStart(3, '0')}`;
+  },
+
+  async getSiguienteOrden() {
+    const [rows] = await db.query(`SELECT COALESCE(MAX(orden), 0) + 1 AS siguiente FROM categorias`);
+    return Number(rows[0]?.siguiente || 1);
+  },
+
+  async reordenar(ids) {
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (let i = 0; i < ids.length; i += 1) {
+        await conn.query(`UPDATE categorias SET orden = ? WHERE id_categoria = ?`, [i + 1, ids[i]]);
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    } finally {
+      conn.release();
+    }
   },
 
   async create({ nombre, descripcion, tipo, estado = 'activo', orden = 0 }) {
@@ -183,7 +204,7 @@ const CategoryModel = {
       SELECT id_categoria AS id, nombre, descripcion, tipo, orden
       FROM categorias
       WHERE estado = 'activo' AND tipo IN ('reclamo', 'ambos')
-      ORDER BY orden ASC
+      ORDER BY orden ASC, nombre ASC
     `);
     return rows;
   },
@@ -193,7 +214,7 @@ const CategoryModel = {
       SELECT id_categoria AS id, nombre, descripcion, tipo, orden
       FROM categorias
       WHERE estado = 'activo' AND tipo IN ('comunicado', 'ambos')
-      ORDER BY orden ASC
+      ORDER BY orden ASC, nombre ASC
     `);
     return rows;
   },

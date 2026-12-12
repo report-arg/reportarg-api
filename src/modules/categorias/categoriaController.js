@@ -13,6 +13,32 @@ const categoryController = {
     }
   },
 
+  async siguienteOrden(req, res, next) {
+    try {
+      res.json({ ok: true, data: { siguiente: await CategoryModel.getSiguienteOrden() } });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async reordenar(req, res, next) {
+    try {
+      const { ids } = req.body;
+      const validos = Array.isArray(ids) && ids.length > 0 && ids.every((id) => Number.isInteger(Number(id)) && Number(id) > 0);
+      if (!validos || new Set(ids.map(Number)).size !== ids.length) {
+        return res.status(400).json({ ok: false, mensaje: 'Lista de categorías inválida' });
+      }
+      const todas = await CategoryModel.getAll({});
+      if (todas.length !== ids.length || !todas.every((c) => ids.map(Number).includes(Number(c.id)))) {
+        return res.status(409).json({ ok: false, mensaje: 'La lista no coincide con las categorías actuales. Actualizá e intentá de nuevo.' });
+      }
+      await CategoryModel.reordenar(ids.map(Number));
+      res.json({ ok: true, mensaje: 'Orden actualizado correctamente' });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async obtener(req, res, next) {
     try {
       const categoria = await CategoryModel.getById(req.params.id);
@@ -43,7 +69,7 @@ const categoryController = {
         descripcion: descripcion?.trim() || null,
         tipo,
         estado: estado || 'activo',
-        orden: orden ?? 0,
+        orden: orden ?? (await CategoryModel.getSiguienteOrden()),
       });
 
       res.status(201).json({ ok: true, mensaje: 'Categoría creada correctamente', id, codigo });
