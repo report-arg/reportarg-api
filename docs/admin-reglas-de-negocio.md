@@ -434,6 +434,7 @@ Al trabajar sobre `ADMIN-01`:
     - `UserModel.getAll` incorpora en la proyección SQL `ciudad_nombre` (`COALESCE(ciud.nombre, c.ciudad, i.ciudad)`), `provincia_nombre` (`COALESCE(ciud.provincia, c.provincia, i.provincia)`) y `reclamos_total` (`(SELECT COUNT(*) FROM reclamos r WHERE r.id_usuario = u.id_usuario)`), permitiendo supervisar la localidad asociada y el volumen de reclamos de cada usuario.
   - **Alta atómica y transaccional (`POST /api/admin/usuarios`):**
     - `UserModel.createWithProfile` y `adminUsuarioController.crear` aceptan `id_ciudad`, `ciudad`, `provincia` y `zona`.
+    - `id_ciudad` es obligatorio para ciudadanos. Los administradores se crean sin datos de residencia: la API los ignora aunque lleguen en el pedido.
     - Si se especifica `id_ciudad`, se vincula en `usuarios.id_ciudad` y se obtienen los datos territoriales para persistir de manera consistente el perfil en `ciudadanos` dentro de la misma transacción atómica.
     - Se registra el evento de auditoría `CREAR_USUARIO` en `admin_auditoria`.
     - Se mantiene el bloqueo estricto para crear cuentas de rol `institucion` directamente desde usuarios, orientando al padrón institucional formal.

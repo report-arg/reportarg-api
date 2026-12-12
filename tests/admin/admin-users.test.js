@@ -156,12 +156,51 @@ describe('Módulo de Administración de Usuarios (ADMIN-01 — Etapa 3)', () => 
           email: 'maria@test.com',
           password: 'password123',
           rol: 'ciudadano',
+          id_ciudad: 1,
           estado: 'activo',
         });
 
       expect(res.status).toBe(201);
       expect(res.body.ok).toBe(true);
       expect(res.body.id).toBe(10);
+    });
+
+    test('rechaza un ciudadano sin localidad de residencia → 400', async () => {
+      mockDbQuery();
+      const res = await request(app)
+        .post('/api/admin/usuarios')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ nombre: 'Ana Pérez', email: 'ana@test.com', password: 'password123', rol: 'ciudadano' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.mensaje).toMatch(/localidad de residencia es obligatoria/i);
+    });
+
+    test('el administrador se crea sin datos de residencia aunque lleguen en el pedido', async () => {
+      const inserts = {};
+      mockDbQuery({
+        extra: (sql, params) => {
+          if (typeof sql !== 'string') return [[]];
+          if (sql.includes('INSERT INTO usuarios')) {
+            inserts.usuario = params;
+            return [{ insertId: 12 }];
+          }
+          if (sql.includes('INSERT INTO ciudadanos')) inserts.perfil = params;
+          return [[]];
+        },
+      });
+
+      const res = await request(app)
+        .post('/api/admin/usuarios')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          nombre: 'Laura Gómez', email: 'laura@test.com', password: 'password123', rol: 'admin',
+          id_ciudad: 1, ciudad: 'Viale', provincia: 'Entre Ríos', zona: 'Centro',
+        });
+
+      expect(res.status).toBe(201);
+      expect(inserts.usuario[4]).toBeNull();
+      expect(inserts.perfil).toEqual([12, 'Laura', 'Gómez', null, null, null, null]);
     });
 
     test('crea usuario con id_ciudad exitosamente → 201 y vincula localidad', async () => {
