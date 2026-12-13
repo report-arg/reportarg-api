@@ -26,6 +26,14 @@ const resolveUserId = (user) => user.id_usuario || user.id;
 const getPasswordFingerprint = (passwordHash) =>
   crypto.createHash('sha256').update(String(passwordHash || '')).digest('hex').slice(0, 16);
 
+function separarNombre(completo, nombre, apellido) {
+  const partes = String(completo || '').trim().split(/\s+/).filter(Boolean);
+  return {
+    nombre: String(nombre || partes[0] || '').trim(),
+    apellido: String(apellido || partes.slice(1).join(' ')).trim(),
+  };
+}
+
 function throwError(status, message, codigo = undefined) {
   const err = new Error(message);
   err.status = status;
@@ -73,75 +81,149 @@ const authService = {
     const cleanToken = tokenToVerify.trim();
 
     if (normalizedProvider === 'google') {
+      const expectedClientId = process.env.GOOGLE_CLIENT_ID;
+      if (!expectedClientId) {
+        throwError(500, 'El inicio de sesión con Google no está configurado en el servidor', 'PROVEEDOR_NO_CONFIGURADO');
+      }
+
+      const pedirAGoogle = async (url, options = { method: 'GET' }) => {
+        let response;
+        try {
+          response = await fetch(url, options);
+        } catch (_) {
+          throwError(502, 'No se pudo contactar al proveedor de identidad Google');
+        }
+        if (!response || !response.ok) {
+          throwError(401, 'Token de Google inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
+        }
+        return response.json();
+      };
+
+      const validarDestinatario = (aud) => {
+        if (aud !== expectedClientId) {
+          throwError(401, 'El token de Google no corresponde a esta aplicación', 'TOKEN_PROVEEDOR_INVALIDO');
+        }
+      };
+
       const isJwtIdToken = Boolean(idToken) || cleanToken.split('.').length === 3;
-      const url = isJwtIdToken
-        ? `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(cleanToken)}`
-        : 'https://www.googleapis.com/oauth2/v3/userinfo';
-      const fetchOptions = isJwtIdToken
-        ? { method: 'GET' }
-        : { method: 'GET', headers: { Authorization: `Bearer ${cleanToken}` } };
-
-      let response;
-      try {
-        response = await fetch(url, fetchOptions);
-      } catch (_) {
-        throwError(502, 'No se pudo contactar al proveedor de identidad Google');
+      let profile;
+      if (isJwtIdToken) {
+        profile = await pedirAGoogle(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(cleanToken)}`);
+        validarDestinatario(profile?.aud);
+      } else {
+        // /userinfo no informa para qué aplicación se emitió el token: se valida antes con tokeninfo
+        const info = await pedirAGoogle(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(cleanToken)}`);
+        validarDestinatario(info?.aud);
+        profile = await pedirAGoogle('https://www.googleapis.com/oauth2/v3/userinfo', {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${cleanToken}` },
+        });
       }
 
-      if (!response || !response.ok) {
-        throwError(401, 'Token de Google inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
-      }
-
-      const profile = await response.json();
       const emailVerified = profile?.email_verified === true || profile?.email_verified === 'true';
       if (!profile?.email || !emailVerified) {
         throwError(401, 'La cuenta de Google no posee un correo electrónico verificado válido', 'IDENTIDAD_EXTERNA_INVALIDA');
       }
 
-      const expectedClientId = process.env.GOOGLE_CLIENT_ID;
-      if (expectedClientId && expectedClientId !== 'mock-google-id' && profile.aud && profile.aud !== expectedClientId) {
-        throwError(401, 'El token de Google no corresponde a esta aplicación', 'TOKEN_PROVEEDOR_INVALIDO');
-      }
-
+      const email = String(profile.email).trim().toLowerCase();
+      const name = profile.name ? String(profile.name).trim() : email;
       return {
         provider: 'google',
         providerAccountId: String(profile.sub || profile.id || ''),
-        email: String(profile.email).trim().toLowerCase(),
-        name: profile.name ? String(profile.name).trim() : String(profile.email).trim().toLowerCase(),
+        email,
+        fallbackEmail: null,
+        name,
+        ...separarNombre(name, profile.given_name, profile.family_name),
       };
     }
 
     if (normalizedProvider === 'facebook') {
-      const url = `https://graph.facebook.com/me?fields=id,name,email&access_token=${encodeURIComponent(cleanToken)}`;
-      let response;
-      try {
-        response = await fetch(url, { method: 'GET' });
-      } catch (_) {
-        throwError(502, 'No se pudo contactar al proveedor de identidad Facebook');
+      const expectedAppId = process.env.FACEBOOK_CLIENT_ID;
+      if (!expectedAppId) {
+        throwError(500, 'El inicio de sesión con Facebook no está configurado en el servidor', 'PROVEEDOR_NO_CONFIGURADO');
       }
 
-      if (!response || !response.ok) {
-        throwError(401, 'Token de Facebook inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
+      const pedirAFacebook = async (path) => {
+        let response;
+        try {
+          response = await fetch(`https://graph.facebook.com/${path}access_token=${encodeURIComponent(cleanToken)}`, { method: 'GET' });
+        } catch (_) {
+          throwError(502, 'No se pudo contactar al proveedor de identidad Facebook');
+        }
+        if (!response || !response.ok) {
+          throwError(401, 'Token de Facebook inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
+        }
+        const data = await response.json();
+        if (!data || data.error || !data.id) {
+          throwError(401, 'Token de Facebook inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
+        }
+        return data;
+      };
+
+      const app = await pedirAFacebook('app?');
+      if (String(app.id) !== String(expectedAppId)) {
+        throwError(401, 'El token de Facebook no corresponde a esta aplicación', 'TOKEN_PROVEEDOR_INVALIDO');
       }
 
-      const profile = await response.json();
-      if (!profile || profile.error || !profile.id) {
-        throwError(401, 'Token de Facebook inválido o expirado', 'TOKEN_PROVEEDOR_INVALIDO');
-      }
-
-      const resolvedEmail = profile.email
-        ? String(profile.email).trim().toLowerCase()
-        : `facebook-${String(profile.id).trim()}@reportarg.social`;
+      const profile = await pedirAFacebook('me?fields=id,name,first_name,last_name,email&');
+      const email = profile.email ? String(profile.email).trim().toLowerCase() : null;
+      // Cuentas creadas antes de pedir el correo a Facebook quedaron con este identificador
+      const fallbackEmail = `facebook-${String(profile.id).trim()}@reportarg.social`;
+      const name = profile.name ? String(profile.name).trim() : (email || fallbackEmail);
 
       return {
         provider: 'facebook',
         providerAccountId: String(profile.id).trim(),
-        email: resolvedEmail,
-        name: profile.name ? String(profile.name).trim() : resolvedEmail,
+        email,
+        fallbackEmail,
+        name,
+        ...separarNombre(name, profile.first_name, profile.last_name),
       };
     }
 
     throwError(400, 'Proveedor de autenticación externo no soportado', 'PROVEEDOR_NO_SOPORTADO');
+  },
+
+  async findSocialUser(identity) {
+    const porCorreo = identity.email ? await this.findUserByEmail(identity.email) : null;
+    if (porCorreo) return porCorreo;
+    return identity.fallbackEmail ? this.findUserByEmail(identity.fallbackEmail) : null;
+  },
+
+  // Valida el alta con Google/Facebook: el correo sale siempre del proveedor, nunca del formulario
+  async verificarAltaSocial(social) {
+    const identity = await this.verifyExternalProviderIdentity({
+      provider: social.provider,
+      providerToken: social.providerToken,
+      idToken: social.idToken,
+      accessToken: social.accessToken,
+    });
+    if (!identity.email) {
+      throwError(
+        400,
+        'Tu cuenta de Facebook no comparte un correo electrónico. Registrate con correo y contraseña.',
+        'CORREO_NO_COMPARTIDO'
+      );
+    }
+    return identity;
+  },
+
+  async notificarInstitucionPendiente(userId) {
+    try {
+      const [instRows] = await db.query(
+        'SELECT id_institucion, nombre, ciudad FROM instituciones WHERE id_usuario = ? LIMIT 1',
+        [userId]
+      );
+      const inst = instRows?.[0];
+      if (inst) {
+        await NotificationService.notificarInstitucionRegistrada({
+          idInstitucion: inst.id_institucion,
+          nombreInstitucion: inst.nombre,
+          ciudadNombre: inst.ciudad,
+          actorId: userId,
+        });
+      }
+    } catch (_) {}
   },
 
   createTokens(userId, email, role) {
@@ -239,30 +321,46 @@ const authService = {
     await RefreshTokenModel.deleteByUserId(userId);
   },
 
-  async registerCitizen({ nombre, apellido, email, password, provincia, ciudad, zona }) {
+  async registerCitizen({ nombre, apellido, email, password, provincia, ciudad, zona, social }) {
+    const identity = social ? await this.verificarAltaSocial(social) : null;
     const nombreClean = String(nombre || '').trim();
     const apellidoClean = String(apellido || '').trim();
-    const emailClean = String(email || '').trim();
+    let emailClean = identity ? identity.email : String(email || '').trim();
     const provinciaClean = String(provincia || '').trim();
     const ciudadClean = String(ciudad || '').trim();
     const zonaClean = zona ? String(zona).trim() || null : null;
 
-    if (!nombreClean || !apellidoClean || !emailClean || !password || !provinciaClean || !ciudadClean) {
+    if (!nombreClean || !apellidoClean || !emailClean || (!identity && !password) || !provinciaClean || !ciudadClean) {
       throwError(400, 'Todos los datos obligatorios de registro y residencia son requeridos');
     }
 
-    const existingUser = await this.findUserByEmail(emailClean);
+    const existingUser = identity
+      ? await this.findSocialUser(identity)
+      : await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
       Boolean(existingUser.activo) &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
+
+    // Una cuenta social sin residencia se completa; cualquier otra cuenta existente debe iniciar sesión
+    let completaResidencia = false;
     if (existingUser && !isUnverifiedDraft) {
-      throwError(400, 'El email ya está registrado');
+      if (!identity) throwError(400, 'El email ya está registrado');
+      if (!existingUser.activo) throwError(403, 'Cuenta deshabilitada', 'CUENTA_DESHABILITADA');
+      const perfil =
+        getCanonicalRole(existingUser.tipo_usuario) === ROLES.CIUDADANO
+          ? await CiudadanoModel.getByUserId(resolveUserId(existingUser))
+          : undefined;
+      if (perfil === undefined || perfil?.ciudad) {
+        throwError(400, 'Ya tenés una cuenta con ese correo. Iniciá sesión.', 'CUENTA_YA_REGISTRADA');
+      }
+      completaResidencia = true;
+      emailClean = existingUser.email;
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const otp = generateOTP();
-    const expiresAt = getOtpExpirationDate();
+    const hashedPassword = await bcrypt.hash(identity ? crypto.randomBytes(32).toString('hex') : password, 10);
+    const otp = identity ? null : generateOTP();
+    const expiresAt = identity ? null : getOtpExpirationDate();
 
     const connection = await db.getConnection();
     await connection.beginTransaction();
@@ -282,7 +380,10 @@ const authService = {
       }
 
       let userId;
-      if (isUnverifiedDraft) {
+      if (completaResidencia) {
+        userId = resolveUserId(existingUser);
+        await connection.query('UPDATE usuarios SET id_ciudad = ? WHERE id_usuario = ?', [idCiudadActiva || null, userId]);
+      } else if (isUnverifiedDraft) {
         userId = resolveUserId(existingUser);
         const [updateResult] = await connection.query(
           `UPDATE usuarios
@@ -300,27 +401,44 @@ const authService = {
         userId = await UserModel.createAuthUser(connection, {
           email: emailClean,
           password: hashedPassword,
-          email_verified: false,
+          email_verified: Boolean(identity),
           verification_code: otp,
           verification_expires: expiresAt,
-          auth_provider: 'local',
+          auth_provider: identity ? identity.provider : 'local',
           activo: true,
           id_ciudad: idCiudadActiva || null,
           tipo_usuario: ROLES.CIUDADANO
         });
       }
 
-      await CiudadanoModel.create(connection, {
-        id_usuario: userId,
-        nombre: nombreClean,
-        apellido: apellidoClean,
-        provincia: provinciaClean,
-        ciudad: ciudadClean,
-        zona: zonaClean
-      });
+      if (identity && isUnverifiedDraft) {
+        await connection.query(
+          'UPDATE usuarios SET email_verified = 1, auth_provider = ? WHERE id_usuario = ?',
+          [identity.provider, userId]
+        );
+      }
+
+      let perfilActualizado = false;
+      if (completaResidencia) {
+        const [perfilResult] = await connection.query(
+          'UPDATE ciudadanos SET nombre = ?, apellido = ?, provincia = ?, ciudad = ?, zona = ? WHERE id_usuario = ?',
+          [nombreClean, apellidoClean, provinciaClean, ciudadClean, zonaClean, userId]
+        );
+        perfilActualizado = Boolean(perfilResult?.affectedRows);
+      }
+      if (!perfilActualizado) {
+        await CiudadanoModel.create(connection, {
+          id_usuario: userId,
+          nombre: nombreClean,
+          apellido: apellidoClean,
+          provincia: provinciaClean,
+          ciudad: ciudadClean,
+          zona: zonaClean
+        });
+      }
 
       // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
-      await emailService.enviarCodigoVerificacion(emailClean, otp);
+      if (!identity) await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
       otpFailedAttempts.delete(emailClean.toLowerCase());
 
@@ -343,14 +461,18 @@ const authService = {
     }
   },
 
-  async registerInstitution({ contactName, email, password, institutionName, cuit, institutionType, phone, provincia, ciudad, zona, address }) {
-    const emailClean = String(email || '').trim();
-    const existingUser = await this.findUserByEmail(emailClean);
+  async registerInstitution({ contactName, email, password, institutionName, cuit, institutionType, phone, provincia, ciudad, zona, address, social }) {
+    const identity = social ? await this.verificarAltaSocial(social) : null;
+    const emailClean = identity ? identity.email : String(email || '').trim();
+    const existingUser = identity
+      ? await this.findSocialUser(identity)
+      : await this.findUserByEmail(emailClean);
     const isUnverifiedDraft =
       existingUser &&
       Boolean(existingUser.activo) &&
       (existingUser.email_verified === 0 || existingUser.email_verified === false);
     if (existingUser && !isUnverifiedDraft) {
+      if (identity) throwError(400, 'Ya tenés una cuenta con ese correo. Iniciá sesión.', 'CUENTA_YA_REGISTRADA');
       throwError(400, 'El email ya está registrado');
     }
 
@@ -364,9 +486,9 @@ const authService = {
       }
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-    const otp = generateOTP();
-    const expiresAt = getOtpExpirationDate();
+    const hashedPassword = await bcrypt.hash(identity ? crypto.randomBytes(32).toString('hex') : password, 10);
+    const otp = identity ? null : generateOTP();
+    const expiresAt = identity ? null : getOtpExpirationDate();
 
     const connection = await db.getConnection();
     await connection.beginTransaction();
@@ -404,10 +526,10 @@ const authService = {
         userId = await UserModel.createAuthUser(connection, {
           email: emailClean,
           password: hashedPassword,
-          email_verified: false,
+          email_verified: Boolean(identity),
           verification_code: otp,
           verification_expires: expiresAt,
-          auth_provider: 'local',
+          auth_provider: identity ? identity.provider : 'local',
           activo: true,
           id_ciudad: idCiudadAsignada,
           tipo_usuario: ROLES.INSTITUCION
@@ -429,10 +551,19 @@ const authService = {
         id_ciudad: idCiudadAsignada
       });
 
+      if (identity && isUnverifiedDraft) {
+        await connection.query(
+          'UPDATE usuarios SET email_verified = 1, auth_provider = ? WHERE id_usuario = ?',
+          [identity.provider, userId]
+        );
+      }
+
       // Enviar el código antes de confirmar la transacción: si falla SMTP se hace rollback limpio
-      await emailService.enviarCodigoVerificacion(emailClean, otp);
+      if (!identity) await emailService.enviarCodigoVerificacion(emailClean, otp);
       await connection.commit();
       otpFailedAttempts.delete(emailClean.toLowerCase());
+      // Sin paso de verificación de correo, se avisa a los administradores en el alta
+      if (identity) await this.notificarInstitucionPendiente(userId);
 
       return {
         id_usuario: userId,
@@ -491,21 +622,7 @@ const authService = {
     });
 
     // Si corresponde a una institución, notificar a los administradores activos que hay una solicitud pendiente
-    try {
-      const [instRows] = await db.query(
-        'SELECT id_institucion, nombre, ciudad FROM instituciones WHERE id_usuario = ? LIMIT 1',
-        [userId]
-      );
-      const inst = instRows?.[0];
-      if (inst) {
-        await NotificationService.notificarInstitucionRegistrada({
-          idInstitucion: inst.id_institucion,
-          nombreInstitucion: inst.nombre,
-          ciudadNombre: inst.ciudad,
-          actorId: userId,
-        });
-      }
-    } catch (_) {}
+    await this.notificarInstitucionPendiente(userId);
   },
 
   async resendCode(email) {
@@ -631,6 +748,7 @@ const authService = {
     // Si el cliente envió un email explícito y no coincide con el verificado por el proveedor, rechazar
     if (
       payload.email &&
+      verifiedIdentity.email &&
       String(payload.email).trim().toLowerCase() !== verifiedIdentity.email
     ) {
       throwError(
@@ -640,100 +758,46 @@ const authService = {
       );
     }
 
-    const verifiedEmail = verifiedIdentity.email;
+    let user = await this.findSocialUser(verifiedIdentity);
+
+    // Iniciar sesión nunca crea cuentas: el registro se hace desde las pantallas de registro
+    if (!user) {
+      throwError(404, 'No tenés cuenta. Primero registrate.', 'CUENTA_NO_REGISTRADA');
+    }
+
+    const verifiedEmail = String(user.email || verifiedIdentity.email).trim().toLowerCase();
     const verifiedName = verifiedIdentity.name;
     const normalizedProvider = verifiedIdentity.provider;
 
-    let user = await this.findUserByEmail(verifiedEmail);
-    let isNewSocialUser = false;
+    // Un usuario inhabilitado NUNCA puede iniciar sesión ni reactivarse mediante proveedor social
+    if (!user.activo) {
+      throwError(403, 'Cuenta deshabilitada', 'CUENTA_DESHABILITADA');
+    }
 
-    if (!user) {
-      isNewSocialUser = true;
+    const canonicalRole = getCanonicalRole(user.tipo_usuario);
+    if (!canonicalRole) {
+      throwError(403, 'El rol asignado a la cuenta no es válido', 'ROL_NO_AUTORIZADO');
+    }
+
+    if (!user.email_verified) {
+      // Previene pre-account takeover: invalida contraseña y OTP de un borrador local no verificado
       const randomPassword = crypto.randomBytes(32).toString('hex');
       const hashedPassword = await bcrypt.hash(randomPassword, 10);
-      const nameParts = String(verifiedName || '').trim().split(/\s+/).filter(Boolean);
-      const citizenNombre = nameParts[0] || verifiedEmail.split('@')[0];
-      const citizenApellido = nameParts.slice(1).join(' ');
-
-      const connection = await db.getConnection();
-      await connection.beginTransaction();
-      try {
-        const insertId = await UserModel.createAuthUser(connection, {
-          email: verifiedEmail,
-          password: hashedPassword,
-          email_verified: true,
-          verification_code: null,
-          verification_expires: null,
-          auth_provider: normalizedProvider,
-          activo: true,
-          id_ciudad: null,
-          tipo_usuario: ROLES.CIUDADANO,
-        });
-
-        await CiudadanoModel.create(connection, {
-          id_usuario: insertId,
-          nombre: citizenNombre,
-          apellido: citizenApellido,
-          provincia: null,
-          ciudad: null,
-          zona: null,
-        });
-
-        await connection.commit();
-
-        user = {
-          id_usuario: insertId,
-          email: verifiedEmail,
-          activo: true,
-          email_verified: true,
-          id_ciudad: null,
-          tipo_usuario: ROLES.CIUDADANO,
-        };
-      } catch (err) {
-        await connection.rollback();
-        throw err;
-      } finally {
-        connection.release();
-      }
+      await UserModel.claimUnverifiedSocialAuth(resolveUserId(user), {
+        password: hashedPassword,
+        auth_provider: normalizedProvider,
+      });
+      otpFailedAttempts.delete(verifiedEmail);
     } else {
-      // Un usuario inhabilitado NUNCA puede iniciar sesión ni reactivarse mediante proveedor social
-      if (!user.activo) {
-        throwError(403, 'Cuenta deshabilitada', 'CUENTA_DESHABILITADA');
-      }
-
-      const canonicalRole = getCanonicalRole(user.tipo_usuario);
-      if (!canonicalRole) {
-        throwError(403, 'El rol asignado a la cuenta no es válido', 'ROL_NO_AUTORIZADO');
-      }
-
-      const userId = resolveUserId(user);
-      if (!user.email_verified) {
-        // Previene pre-account takeover: invalida contraseña y OTP de un borrador local no verificado
-        const randomPassword = crypto.randomBytes(32).toString('hex');
-        const hashedPassword = await bcrypt.hash(randomPassword, 10);
-        await UserModel.claimUnverifiedSocialAuth(userId, {
-          password: hashedPassword,
-          auth_provider: normalizedProvider,
-        });
-        otpFailedAttempts.delete(verifiedEmail.toLowerCase());
-      } else {
-        await UserModel.updateSocialAuth(userId, {
-          email_verified: true,
-          auth_provider: normalizedProvider,
-        });
-      }
-
-      user = {
-        ...user,
-        id_usuario: userId,
+      await UserModel.updateSocialAuth(resolveUserId(user), {
         email_verified: true,
-        tipo_usuario: user.tipo_usuario,
-      };
+        auth_provider: normalizedProvider,
+      });
     }
 
     const userId = resolveUserId(user);
     let userType = await this.resolveUserRole(userId, user.tipo_usuario);
-    const perfilRow = isNewSocialUser ? null : await UserModel.getProfileData(userId);
+    const perfilRow = await UserModel.getProfileData(userId);
 
     if (perfilRow?.id_institucion && userType !== ROLES.ADMIN) {
       userType = ROLES.INSTITUCION;
@@ -758,6 +822,22 @@ const authService = {
       }
     }
 
+    // Cuentas sociales creadas sin residencia: se completa antes de emitir la sesión
+    if (userType === ROLES.CIUDADANO) {
+      const ciudadano = await CiudadanoModel.getByUserId(userId);
+      if (!ciudadano?.ciudad) {
+        return {
+          requiere_residencia: true,
+          user: {
+            email: verifiedEmail,
+            nombre: ciudadano?.nombre || verifiedIdentity.nombre,
+            apellido: ciudadano?.apellido || verifiedIdentity.apellido,
+            role: userType,
+          },
+        };
+      }
+    }
+
     const { accessToken, refreshToken } = this.createTokens(userId, verifiedEmail, userType);
     await this.saveRefreshToken(refreshToken, userId, userType);
 
@@ -777,6 +857,10 @@ const authService = {
         role: userType,
         email_verified: true,
         id_ciudad: user.id_ciudad || null,
+        ciudad_activa:
+          perfilRow?.ciudad_activa !== undefined && perfilRow?.ciudad_activa !== null
+            ? Number(perfilRow.ciudad_activa) === 1
+            : Boolean(user.id_ciudad),
         id_institucion: perfilRow?.id_institucion || null,
         institucion_verificada: institucionVerificada,
         institucion_status: perfilRow?.institucion_status || null,
