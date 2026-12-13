@@ -105,7 +105,13 @@ const userController = {
         return res.status(409).json({ ok: false, mensaje: 'El email ya está registrado' });
       }
 
-      const ciudadId = id_ciudad ? parseInt(id_ciudad, 10) : null;
+      // El administrador no tiene datos de residencia; el ciudadano necesita una
+      // localidad para poder operar.
+      const esAdmin = rolNormalizado === ROLES.ADMIN;
+      const ciudadId = !esAdmin && id_ciudad ? parseInt(id_ciudad, 10) : null;
+      if (!esAdmin && !ciudadId) {
+        return res.status(400).json({ ok: false, mensaje: 'La localidad de residencia es obligatoria para ciudadanos' });
+      }
 
       // Crear usuario y perfil de forma atómica y transaccional
       const id = await UserModel.createWithProfile({
@@ -116,9 +122,9 @@ const userController = {
         id_ciudad: ciudadId,
         nombre,
         foto,
-        ciudad: ciudad || null,
-        provincia: provincia || null,
-        zona: zona || null,
+        ciudad: (!esAdmin && ciudad) || null,
+        provincia: (!esAdmin && provincia) || null,
+        zona: (!esAdmin && zona) || null,
       });
 
       try {

@@ -36,7 +36,8 @@ const UserModel = {
   },
 
   async updatePassword(userId, password) {
-    await db.query('UPDATE usuarios SET password = ? WHERE id_usuario = ?', [password, userId]);
+    // Quien define su contraseña pasa a tener acceso propio, aunque haya entrado antes con Google o Facebook
+    await db.query("UPDATE usuarios SET password = ?, auth_provider = 'local' WHERE id_usuario = ?", [password, userId]);
   },
 
   async updateVerification(userId, { email_verified, verification_code, verification_expires }) {
@@ -147,6 +148,7 @@ const UserModel = {
       SELECT 
         u.id_usuario AS id,
         u.email,
+        u.auth_provider,
         u.tipo_usuario AS rol,
         u.id_ciudad,
         CASE WHEN u.activo = 1 THEN 'activo' ELSE 'inactivo' END AS estado,
