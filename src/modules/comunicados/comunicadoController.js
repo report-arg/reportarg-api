@@ -51,6 +51,9 @@ const comunicadoController = {
       if (!categoria) {
         return res.status(400).json({ ok: false, mensaje: 'Categoría no encontrada' });
       }
+      if (categoria.estado !== undefined && categoria.estado !== 'activo') {
+        return res.status(400).json({ ok: false, mensaje: 'La categoría seleccionada está inactiva' });
+      }
 
       if (![CATEGORY_TYPES.COMUNICADO, CATEGORY_TYPES.AMBOS].includes(categoria.tipo)) {
         return res.status(400).json({ ok: false, mensaje: 'La categoría seleccionada no es válida para comunicados' });
@@ -124,6 +127,9 @@ const comunicadoController = {
       const categoria = await CategoryModel.getById(id_categoria);
       if (!categoria) {
         return res.status(400).json({ ok: false, mensaje: 'Categoría no encontrada' });
+      }
+      if (categoria.estado !== undefined && categoria.estado !== 'activo') {
+        return res.status(400).json({ ok: false, mensaje: 'La categoría seleccionada está inactiva' });
       }
 
       if (![CATEGORY_TYPES.COMUNICADO, CATEGORY_TYPES.AMBOS].includes(categoria.tipo)) {

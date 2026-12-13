@@ -5,7 +5,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PERSON_NAME_REGEX = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' -]+$/;
 
 function limpiarTexto(valor) {
-  return typeof valor === 'string' ? valor.trim().replace(/\s{2,}/g, ' ') : valor;
+  return typeof valor === 'string' ? valor.trim().replace(/\s{2,}/g, ' ') : '';
 }
 
 function validarPerfil(datos, esInstitucion) {

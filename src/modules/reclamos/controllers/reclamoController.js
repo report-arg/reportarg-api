@@ -77,6 +77,7 @@ const reclamoController = {
 
       const id = await reclamoWorkflowService.crearReclamo({
         ...req.body,
+        imagen: req.body.imagen ?? req.body.imagen_url ?? null,
         id_usuario,
         id_ciudad,
         role: req.user.role

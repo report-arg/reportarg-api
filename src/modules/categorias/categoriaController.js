@@ -60,6 +60,10 @@ const categoryController = {
         return res.status(400).json({ ok: false, mensaje: 'Tipo inválido' });
       }
 
+      if (orden !== undefined && orden !== null && orden !== '' && (!Number.isInteger(Number(orden)) || Number(orden) < 1)) {
+        return res.status(400).json({ ok: false, mensaje: 'El orden debe ser un número entero mayor o igual a 1' });
+      }
+
       // Validaciones de unicidad
       const nombreExiste = await CategoryModel.nombreExiste(nombre.trim());
       if (nombreExiste) return res.status(409).json({ ok: false, mensaje: 'Ya existe una categoría con ese nombre' });
@@ -93,6 +97,10 @@ const categoryController = {
         return res.status(400).json({ ok: false, mensaje: 'Estado inválido' });
       }
 
+      if (orden !== undefined && orden !== null && orden !== '' && (!Number.isInteger(Number(orden)) || Number(orden) < 1)) {
+        return res.status(400).json({ ok: false, mensaje: 'El orden debe ser un número entero mayor o igual a 1' });
+      }
+
       // Validación de unicidad de nombre
       const nombreExiste = await CategoryModel.nombreExiste(nombre.trim(), id);
       if (nombreExiste) return res.status(409).json({ ok: false, mensaje: 'Ya existe una categoría con ese nombre' });
@@ -102,7 +110,7 @@ const categoryController = {
         descripcion: descripcion?.trim() || null,
         tipo,
         estado: estado || 'activo',
-        orden: orden ?? 0,
+        orden: orden !== undefined && orden !== null && orden !== '' ? Number(orden) : 1,
       });
 
       if (filas === 0) return res.status(404).json({ ok: false, mensaje: 'Categoría no encontrada' });

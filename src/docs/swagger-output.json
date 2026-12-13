@@ -569,6 +569,12 @@
                 "properties": {
                   "id_ciudad": {
                     "example": "any"
+                  },
+                  "imagen": {
+                    "example": "any"
+                  },
+                  "imagen_url": {
+                    "example": "any"
                   }
                 }
               }

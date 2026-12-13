@@ -457,7 +457,10 @@ const ClaimModel = {
       const [[reclamo]] = await connection.query('SELECT id_usuario, titulo, id_ciudad, id_institucion, estado FROM reclamos WHERE id_reclamo = ? FOR UPDATE', [idReclamo]);
       if (!reclamo) throw Object.assign(new Error('Reclamo no encontrado'), { status: 404 });
       const [[institucion]] = await connection.query(
-        `SELECT i.id_institucion, i.id_ciudad, i.nombre, i.verificada, i.status, u.activo AS usuario_activo
+        `SELECT i.id_institucion, i.id_ciudad, i.nombre, i.verificada, i.status,
+                COALESCE(i.puede_gestionar_reclamos, 1) AS puede_gestionar_reclamos,
+                u.activo AS usuario_activo,
+                COALESCE(u.email_verified, 1) AS email_verified
          FROM instituciones i
          LEFT JOIN usuarios u ON u.id_usuario = i.id_usuario
          WHERE i.id_institucion = ? FOR UPDATE`,
@@ -467,10 +470,17 @@ const ClaimModel = {
       if (
         (institucion.verificada !== undefined && Number(institucion.verificada) !== 1) ||
         (institucion.status !== undefined && institucion.status !== 'approved') ||
-        (institucion.usuario_activo !== undefined && Number(institucion.usuario_activo) !== 1)
+        (institucion.usuario_activo !== undefined && Number(institucion.usuario_activo) !== 1) ||
+        (institucion.email_verified !== undefined && Number(institucion.email_verified) !== 1)
       ) {
         throw Object.assign(
           new Error('La institución destino debe estar verificada, aprobada y activa para recibir reclamos'),
+          { status: 400 }
+        );
+      }
+      if (institucion.puede_gestionar_reclamos !== undefined && Number(institucion.puede_gestionar_reclamos) !== 1) {
+        throw Object.assign(
+          new Error('La institución destino no tiene habilitada la gestión de reclamos'),
           { status: 400 }
         );
       }
