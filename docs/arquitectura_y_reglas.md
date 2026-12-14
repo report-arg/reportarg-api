@@ -771,7 +771,7 @@ Como implementación operativa inicial antes del catálogo extensible completo, 
 - Toda institución principal (`es_principal = 1`) requiere obligatoriamente `puede_gestionar_reclamos = 1` y actúa como cobertura general automática para todas las categorías sin institución especializada asignada (al designar principal se limpian asignaciones manuales en `institucion_categorias`, y al asignar una categoría a una especializada se cede automáticamente desde la principal manteniendo el conflicto `409` únicamente entre dos especializadas).
 - En backend, `requireOperacionReclamos` y `requireOperacionComunicados` protegen las rutas de reclamos/informes y comunicados (`403 OPERACION_NO_HABILITADA`), y el ruteo automático de reclamos excluye instituciones con `puede_gestionar_reclamos = 0`.
 - En el portal `/institucion`, la navegación y el inicio se adaptan a las operaciones habilitadas (por ejemplo, una escuela habilitada solo para comunicados no ve Reclamos ni Informes).
-- El catálogo extensible de capacidades adicionales y las solicitudes autogestionadas por instituciones quedan como evolución futura.
+- **Pendiente (evolución futura):** Queda pendiente desarrollar que las propias instituciones puedan solicitar agregar o quitar una operación o categoría (hoy solo se implementa la asignación directa desde Admin).
 
 **Revocación de Capacidades y Categorías:**
 La revocación de una capacidad o categoría afecta operaciones futuras, pero NO
@@ -1176,10 +1176,9 @@ Los Comunicados representan información oficial publicada por instituciones.
 
 Pueden crear comunicados:
 
-- instituciones verificadas que posean dicha capacidad;
-- administradores.
+- instituciones verificadas que posean la operación `puede_publicar_comunicados` habilitada.
 
-Los ciudadanos NO pueden crear comunicados.
+Los ciudadanos y los administradores NO pueden crear comunicados (`requireInstitucion`).
 
 Cada comunicado debe mantener identificada a la institución emisora y admite
 de manera nativa una imagen ilustrativa opcional (`imagen`), accesible y visible
@@ -1422,12 +1421,12 @@ Las decisiones relevantes deben quedar auditadas.
 | Ver mapa público | Sí | Sí | Sí | Sí |
 | Agregar ciudades para explorar | Sí | Sí | No aplica | No aplica |
 | Crear reclamo | Sí | No | No | Sí |
-| Editar reclamo propio | Según estado | No | No | Intervención excepcional |
-| Cancelar reclamo propio | Según estado | No | No | Intervención excepcional |
+| Editar reclamo propio | Según estado | No | No | No |
+| Cancelar reclamo propio | Según estado | No | No | No |
 | "A mí también me pasa" | Sí | No | No | No |
-| Gestionar reclamo asignado | No | No | Sí | Intervención excepcional |
-| Crear comunicado | No | No | Sí, si está habilitada | Sí |
-| Solicitar categoría | No | No | Sí | No aplica |
+| Gestionar reclamo asignado | No | No | Sí | No (solo reasignar institución) |
+| Crear comunicado | No | No | Sí, si está habilitada | No |
+| Solicitar operación / categoría | No | No | Pendiente (hoy solo asignación desde Admin) | No aplica |
 | Administrar categorías | No | No | No | Sí |
 | Verificar instituciones | No | No | No* | Sí |
 | Activar ciudades | No | No | No | Sí |
@@ -1915,10 +1914,10 @@ La arquitectura se apoya en Next.js (App Router), con separación de roles sin u
 | 2026-09-30 | Las categorías solicitadas requieren aprobación administrativa | Evitar apropiación automática de responsabilidades. |
 | 2026-09-30 | Una categoría tiene una única institución responsable por ciudad | Simplificar la asignación automática actual. |
 | 2026-09-30 | Una institución rechazada conserva su cuenta | Permitir consultar el motivo y corregir la solicitud. |
-| 2026-09-30 | El Administrador puede crear Reclamos y Comunicados | Permitir intervención administrativa cuando sea necesaria. |
+| 2026-09-30 | El Administrador puede crear Reclamos (y reasignarlos) | Permitir intervención administrativa territorial; los Comunicados y la gestión de estados quedan reservados a las instituciones. |
 | 2026-09-30 | El Administrador puede crear instituciones manualmente | Facilitar incorporación administrativa de organismos. |
 | 2026-09-30 | Desactivar una ciudad conserva su información histórica | Evitar pérdida de trazabilidad. |
-| 2026-09-30 | Las instituciones pueden solicitar nuevas categorías | Permitir evolución controlada de responsabilidades. |
+| 2026-09-30 | Solicitudes autogestionadas de operaciones/categorías pendientes | Hoy solo se asignan desde Admin; queda pendiente que las instituciones puedan solicitar agregar o quitar una operación o categoría. |
 | 2026-09-30 | La verificación delegada queda como evolución futura | Mantener simple la versión actual y permitir escalabilidad posterior. |
 | 2026-09-30 | Ser institución principal no implica permiso de verificación | Los privilegios administrativos deben otorgarse explícitamente. |
 | 2026-09-30 | Un ciudadano puede guardar y explorar otras ciudades activas | Permitir consultar ReportARG fuera de la ciudad de residencia. |

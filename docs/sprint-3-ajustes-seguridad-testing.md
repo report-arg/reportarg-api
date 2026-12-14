@@ -59,9 +59,9 @@ Sprint enfocado en la revisión minuciosa del código, la base de datos y la doc
 * **Models y constantes:** `claimModel` y `comunicadoModel` diferencian publicaciones; estados y tipos se centralizaron en `publication.js`.
 * **Testing IDOR:** Prueba automática con Jest + Supertest para Mis reclamos (token de usuario A con query de usuario B consulta solo datos de A).
 
-## 4. Deuda Técnica y Oportunidades de Mejora Identificadas
-* **Políticas de CORS:** Configuración actual con apertura general (`cors()`); se recomienda restringir a lista blanca (*whitelist*) de dominios oficiales en producción.
-* **Protección contra Fuerza Bruta (Rate Limiting):** Endpoints sensibles como `/api/auth/login` y solicitudes de OTP carecen de limitador de peticiones por IP.
-* **Validación de Estado de Usuario:** El token JWT mantiene su validez hasta su expiración (15 minutos) incluso si el usuario es desactivado en el panel administrativo dentro de ese intervalo.
-* **Estructura de Base de Datos Heredada:** Los comunicados institucionales continúan compartiendo la tabla `reclamos` en MySQL aunque la lógica de código esté separada en controllers y models.
-* **Homogeneización de Respuestas HTTP:** Convivencia de `{ error }` frente a `{ ok, mensaje }` en respuestas del servidor.
+## 4. Deuda Técnica Resuelta y Oportunidades de Mejora
+* **Políticas de CORS (Resuelto):** Configurado con lista blanca (*whitelist*) de orígenes vía `ALLOWED_ORIGINS` / `FRONTEND_URL` en `securityMiddleware.js`.
+* **Protección contra Fuerza Bruta (Resuelto):** `authRoutes.js` aplica `loginLimiter`, `registerLimiter` y `sensitiveAuthLimiter` mediante `createRateLimiter`.
+* **Validación de Estado de Usuario en JWT (Resuelto):** `authMiddleware.js` consulta el estado `activo` y rol actual en BD en cada petición protegida (access token de `24h` por defecto), rechazando de inmediato usuarios deshabilitados.
+* **Estructura de Base de Datos de Comunicados (Resuelto):** Los comunicados cuentan con tabla propia `comunicados` en MySQL (`001_sprint4_schema_reclamos.sql` y `009_comunicados_imagen.sql`).
+* **Homogeneización de Respuestas HTTP (En progreso):** Convivencia de `{ error }` frente a `{ ok, mensaje }` en algunas respuestas heredadas del servidor.

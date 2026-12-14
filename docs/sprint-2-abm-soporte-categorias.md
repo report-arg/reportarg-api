@@ -110,7 +110,7 @@
 ### HU-10 — Validación de integridad
 * **Descripción:** Como sistema, quiero validar que las categorías sean únicas y consistentes, para evitar duplicaciones y mantener la integridad de los datos.
 * **Criterios de aceptación:**
-  * **Código único:** *Dado* que se ingresa un código existente, *cuando* se intenta guardar, *entonces* el sistema rechaza la operación.
+  * **Código autogenerado e inmutable:** El código (`CAT-XXX`) se autogenera automáticamente al crear la categoría y es inmutable en edición (el campo está deshabilitado en UI y se ignora si se envía al editar).
   * **Nombre único:** *Dado* que se ingresa un nombre duplicado, *cuando* se intenta guardar, *entonces* el sistema muestra un error.
   * **Formato válido:** *Dado* que los datos no cumplen el formato esperado, *cuando* se envían, *entonces* el sistema los rechaza.
 * **Subtareas técnicas:**
@@ -127,7 +127,8 @@
 
 ## 4. Referencia Complementaria del Material de Cátedra (US-01 a US-07 / HU12-HU17)
 En las guías de clase y materiales de referencia del ABM de Soporte también se contemplan escenarios específicos adicionales para verificar que estén cubiertos o contemplados en el dominio:
-* **Edición con código inmutable:** *Dado* la vista “Editar categoría Red”, *cuando* el admin cambia el Nombre a “Red y conectividad” y guarda, *entonces* el sistema confirma y el listado refleja el nuevo nombre; y *dado* que intenta cambiar el código, *cuando* guarda, *entonces* el sistema rechaza la edición indicando que el código es inmutable.
+* **Edición con código inmutable:** *Dado* la vista “Editar categoría Red”, *cuando* el admin cambia el Nombre a “Red y conectividad” y guarda, *entonces* el sistema confirma y el listado refleja el nuevo nombre; el campo código permanece deshabilitado/inmutable y el backend lo ignora ante modificaciones.
+* **Endpoints complementarios implementados:** `GET /api/admin/categorias/siguiente-orden`, `PUT /api/admin/categorias/reordenar`, `GET /api/admin/categorias/:id/asignacion` y `DELETE /api/admin/categorias/:id` (con validación de referencias).
 * **Baja lógica y reactivación:** *Dado* una categoría activa, *cuando* el admin pulsa “Desactivar” y confirma en el modal, *entonces* el sistema la marca como inactiva, la oculta de altas nuevas y la muestra con estado “Inactiva” en el listado; *dado* una categoría inactiva, *cuando* el admin pulsa “Reactivar”, *entonces* vuelve a habilitarse si cumple validaciones.
 * **Consulta y sin resultados:** *Dado* el listado de categorías, *cuando* se filtra y busca un texto sin coincidencias (ej. “XYZ”), *entonces* muestra lista vacía con el mensaje “Sin resultados”.
 * **Detalle y conteo de referencias:** Mostrar atributos de la categoría y conteo de registros/tickets referenciados, asegurando permisos de administrador para ABM y respetando restricciones de solo lectura / acceso denegado para usuarios sin permisos.

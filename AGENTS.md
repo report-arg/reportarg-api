@@ -115,11 +115,11 @@ Para garantizar coherencia y evitar fragmentación idiomática entre backend y f
 2. **Patrones técnicos en inglés permitidos:**
    - Se conservan en inglés los términos técnicos habituales de la industria y frameworks: `Service`, `Controller`, `Model`, `Routes`, `Middleware`, `Token`, `Auth`, `Provider`, `Config`, `Error`.
 3. **Estructura de módulos y archivos:**
-   - Carpetas de dominio en español: `src/modules/reclamos/`, `src/modules/instituciones/`, `src/modules/usuarios/`, `src/modules/categorias/`, `src/modules/comunicados/`, `src/modules/comentarios/`, `src/modules/notificaciones/`.
+   - Carpetas de dominio en español: `src/modules/reclamos/`, `src/modules/instituciones/`, `src/modules/usuarios/`, `src/modules/categorias/`, `src/modules/comunicados/`, `src/modules/comentarios/`, `src/modules/notificaciones/`, `src/modules/admin/`, `src/modules/feed/`, `src/modules/informes/`.
    - Modelos: `[entidad]Model.js` (ej. `reclamoModel.js`, `institucionModel.js`, `categoriaModel.js`, `usuarioModel.js`, `notificacionModel.js`).
    - Controladores: `[entidad]Controller.js` o `[ambito][Entidad]Controller.js` (ej. `reclamoController.js`, `adminReclamoController.js`, `institucionController.js`, `categoriaController.js`, `adminUsuarioController.js`).
    - Servicios: `[entidad]Service.js` (ej. `reclamoWorkflowService.js`, `reclamoFilterService.js`, `reclamoTrackingService.js`, `asignacionService.js`, `ciudadService.js`, `notificacionService.js`).
-   - Rutas: `[entidad]Routes.js` o `[ambito][Entidad]Routes.js` (ej. `reclamoRoutes.js`, `adminReclamoRoutes.js`, `institucionRoutes.js`, `categoriaRoutes.js`, `adminUsuarioRoutes.js`, `ciudadRoutes.js`).
+   - Rutas: `[entidad]Routes.js` o `[ambito][Entidad]Routes.js` (ej. `reclamoRoutes.js`, `adminReclamoRoutes.js`, `institucionRoutes.js`, `categoriaRoutes.js`, `adminUsuarioRoutes.js`, `src/modules/admin/ciudadRoutes.js`).
 4. **Contratos externos y compatibilidad:**
    - **Prohibición estricta:** No modifiques contratos externos (endpoints HTTP, parámetros de query o body, claves de respuestas JSON, nombres de tablas ni columnas SQL) únicamente por motivos de nomenclatura interna.
    - Respeta siempre los nombres existentes de endpoints (`/api/admin/usuarios`, `/api/admin/instituciones`, etc.) y las tablas de base de datos (`usuarios`, `reclamos`, `instituciones`, `tipo_usuario`, etc.).

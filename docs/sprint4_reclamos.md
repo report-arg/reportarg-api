@@ -379,14 +379,14 @@ A continuación se presenta la tabla del **Sprint Backlog** para el Sprint 4 con
 #### 📌 Criterios de Aceptación
 1. Dado que el ciudadano es el creador de un reclamo en estado "Pendiente", cuando accede al reclamo, entonces el sistema le permite editarlo.
 2. Dado que el ciudadano modifica un reclamo pendiente, cuando guarda los cambios, entonces el sistema actualiza la información correctamente.
-3. Dado que el ciudadano modifica un reclamo, cuando los cambios se guardan correctamente, entonces el sistema actualiza la fecha de modificación.
+3. Dado que el ciudadano modifica un reclamo, cuando los cambios se guardan correctamente, entonces el sistema actualiza los datos y marca el indicador `editado = 1`.
 4. Dado que un reclamo fue editado, cuando un usuario consulta su detalle, entonces el sistema muestra el indicador "Editado".
 5. Dado que un reclamo se encuentra en estado "En revisión", cuando el ciudadano intenta editarlo, entonces el sistema no permite realizar modificaciones.
 6. Dado que un usuario intenta modificar mediante una petición directa un reclamo que no tiene permitido editar, cuando el backend recibe la solicitud, entonces rechaza la operación.
 
 #### 🛠️ Subtareas técnicas
 
-- Implementar validación backend para modificación de reclamo verificando propiedad del ciudadano, actualizando fecha de modificación y rechazando la solicitud si el estado ya no es Pendiente
+- Implementar validación backend para modificación de reclamo verificando propiedad del ciudadano, marcando `editado = 1` y rechazando la solicitud si el estado ya no es Pendiente
   + Rol: Dev
   + Hs estimadas: 4 hs
 
@@ -460,13 +460,13 @@ A continuación se presenta la tabla del **Sprint Backlog** para el Sprint 4 con
 
 ### HU-14 — Resolver reclamo
 
-> **Descripción**: Como institución, quiero marcar un reclamo como Resuelto adjuntando un mensaje de resolución obligatorio y fotos de evidencia opcionales.
+> **Descripción**: Como institución, quiero marcar un reclamo como Resuelto adjuntando un mensaje de resolución obligatorio y una foto de evidencia opcional.
 
 #### 📌 Criterios de Aceptación
 1. Dado que un reclamo se encuentra en estado "En proceso", cuando la institución responsable selecciona la opción de resolverlo, entonces el sistema solicita un mensaje de resolución.
 2. Dado que la institución intenta resolver un reclamo sin ingresar un mensaje de resolución, cuando confirma la operación, entonces el sistema no permite marcarlo como resuelto.
 3. Dado que la institución ingresa un mensaje de resolución válido, cuando confirma la resolución, entonces el sistema cambia el estado del reclamo a "Resuelto".
-4. Dado que la institución desea adjuntar evidencia, cuando resuelve el reclamo, entonces el sistema permite agregar imágenes de manera opcional.
+4. Dado que la institución desea adjuntar evidencia, cuando resuelve el reclamo, entonces el sistema permite agregar una imagen de evidencia opcional (`evidenciaUrl`).
 5. Dado que el reclamo es marcado como resuelto, cuando finaliza la operación, entonces el sistema registra automáticamente la fecha de resolución.
 6. Dado que un reclamo fue resuelto, cuando un usuario consulta su detalle, entonces puede visualizar el mensaje de resolución y la evidencia disponible.
 
@@ -707,7 +707,7 @@ A continuación se presenta la tabla del **Sprint Backlog** para el Sprint 4 con
   + Rol: Dev
   + Hs estimadas: 4.5 hs
 
-- Diseñar e implementar componentes visuales `NotificationBell` y `NotificationListView` en frontend con polling no intrusivo, filtros, íconos semánticos por tipo y redirección contextual según rol.
+- Diseñar e implementar componentes visuales `NotificationBell` y `NotificationListView` en frontend con actualización en tiempo real vía SSE (`/api/notificaciones/stream`), filtros, íconos semánticos por tipo y redirección contextual según rol.
   + Rol: UX / Dev
   + Hs estimadas: 4.5 hs
 

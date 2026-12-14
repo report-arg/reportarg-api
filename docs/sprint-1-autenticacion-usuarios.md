@@ -2,7 +2,7 @@
 
 ## 1. Contexto General y Arquitectura
 * **Proyecto:** ReportARG (Plataforma de comunicación ciudadana e institucional para reportes de infraestructura y servicios públicos).
-* **Stack y Base de Datos:** Base de datos relacional SQL (MySQL / Railway / WorkBench). Tabla `usuarios` (con soporte para `email_verified`, `auth_provider`, contraseña nullable para login social, y eliminación lógica / estado `activo`), tablas diferenciadas de perfiles (`ciudadanos` e `instituciones` con `status` ENUM `pending` / `approved` / `rejected` y documentación respaldatoria en **Cloudinary**), y flujo de verificación por correo electrónico (`verification_code` / `verification_expires`).
+* **Stack y Base de Datos:** Base de datos relacional SQL (MySQL / Railway / WorkBench). Tabla `usuarios` (con soporte para `email_verified`, `auth_provider`, contraseña nullable para login social, y eliminación lógica / estado `activo`), tablas diferenciadas de perfiles (`ciudadanos` e `instituciones` con `status` ENUM `pending` / `approved` / `rejected`), soporte multimedia en **Cloudinary** (para fotos de reclamos/comunicados), y flujo de verificación por correo electrónico (`verification_code` / `verification_expires`).
 * **Validaciones y UI:** Esquemas de validación en frontend con **Zod** y diseño visual/interfaces en Figma / Canva / Mockups responsive (mobile y desktop).
 
 ## 2. Historias de Usuario, Criterios de Aceptación y Subtareas Técnicas
@@ -23,7 +23,7 @@
 ### HU-02 — Registro de ciudadano
 * **Descripción:** Como ciudadano que quiere usar ReportARG, quiero poder crear una cuenta con mis datos personales, para acceder a las funcionalidades de la plataforma.
 * **Criterios de aceptación:**
-  * **Registro exitoso:** **Dado** que el usuario completa nombre, apellido, zona, email y contraseña válidos, **cuando** envía el formulario, **entonces** el sistema crea la cuenta correctamente.
+  * **Registro exitoso:** **Dado** que el usuario completa nombre, apellido, provincia, ciudad, email y contraseña válidos, **cuando** envía el formulario, **entonces** el sistema crea la cuenta correctamente. *(Nota: el campo `zona` se cambió a opcional por ahora; más adelante se desarrollará de otra manera para que la app soporte zonas, actualmente no se implementa.)*
   * **Campos inválidos:** **Dado** que el usuario ingresa datos incorrectos o incompletos, **cuando** intenta registrarse, **entonces** el sistema muestra errores y no permite continuar.
 * **Subtareas técnicas:**
   * Diseño UX formulario ciudadano (UX - 3 hs).
@@ -119,7 +119,7 @@
 * **Descripción:** Como usuario registrado, quiero poder editar mis datos personales desde la sección "Mi perfil", para mantener mi información actualizada dentro de la plataforma.
 * **Criterios de aceptación:**
   * **Edición exitosa:** **Dado** que el usuario abre "Mi perfil", **cuando** actualiza datos válidos y pulsa "Guardar", **entonces** el sistema muestra un mensaje verde de confirmación y refleja los cambios de inmediato.
-  * **Datos inválidos:** **Dado** que el usuario ingresa datos incorrectos (ej. teléfono con letras, email malformado), **cuando** intenta guardar, **entonces** la interfaz señala los campos erróneos y muestra un mensaje explicativo sin guardar los cambios.
+  * **Datos inválidos:** **Dado** que el usuario ingresa datos incorrectos (ej. teléfono con letras, nombre/apellido inválidos), **cuando** intenta guardar, **entonces** la interfaz señala los campos erróneos y muestra un mensaje explicativo sin guardar los cambios. *(Nota: la modificación directa de `email` y de residencia `ciudad`/`provincia` está bloqueada en `PATCH /api/auth/me/perfil` por seguridad/territorialidad).*
 * **Subtareas técnicas:**
   * Diseño UX: pantalla "Mi perfil" con avatar editable y campos (UX - 3 hs).
   * Implementar pantalla de perfil con campos editables (Dev - 2 hs).

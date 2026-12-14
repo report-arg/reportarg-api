@@ -35,23 +35,40 @@ Este repositorio contiene la **API Backend**, responsable de gestionar la lógic
    ```
 
 2. **Variables de Entorno (`.env`):**
-   Duplica el archivo `.env.example` y nómbralo `.env`. Completa las variables necesarias.
+   Duplicá el archivo `.env.example` incluido en el repositorio y renombralo a `.env`. Completá las variables necesarias.
    *(No modifiques el `.env.example` con secretos reales ni subas el `.env` al repositorio)*.
    
-   Ejemplo conceptual de `.env`:
+   Ejemplo de `.env`:
    ```env
-   # Base de Datos
+   # Base de Datos (local o URL de conexión como MYSQL_PUBLIC_URL)
    DB_HOST=localhost
+   DB_PORT=3306
    DB_USER=root
    DB_PASSWORD=tu_password
    DB_NAME=reportarg_db
+   # MYSQL_PUBLIC_URL=mysql://user:pass@host:port/db
 
-   # Servidor y Seguridad
+   # Servidor, Seguridad y CORS
    PORT=3001
+   NODE_ENV=development
+   FRONTEND_URL=http://localhost:3000
+   ALLOWED_ORIGINS=http://localhost:3000
    JWT_SECRET=tu_secreto_jwt_largo
    JWT_REFRESH_SECRET=tu_secreto_jwt_refresh
+   JWT_RESET_SECRET=tu_secreto_jwt_reset
+   JWT_ACCESS_EXPIRES_IN=24h
 
-   # Proveedores Externos
+   # Correo (SMTP)
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=465
+   SMTP_SECURE=true
+   EMAIL_USER=tu_email
+   EMAIL_PASS=tu_app_password
+   EMAIL_FROM=no-reply@reportarg.app
+
+   # Proveedores Externos (OAuth y Multimedia)
+   GOOGLE_CLIENT_ID=tu_google_client_id
+   FACEBOOK_CLIENT_ID=tu_facebook_client_id
    CLOUDINARY_CLOUD_NAME=tu_cloud_name
    CLOUDINARY_API_KEY=tu_api_key
    CLOUDINARY_API_SECRET=tu_api_secret
@@ -88,10 +105,10 @@ Puedes visualizar la documentación interactiva en `http://localhost:3001/api/do
 │   ├── middlewares/      # Interceptores (auth, error handler).
 │   ├── modules/          # Código separado por dominio de negocio.
 │   │   ├── <modulo>/
-│   │   │   ├── controllers/
-│   │   │   ├── models/
-│   │   │   ├── routes.js
-│   │   │   └── services/ (cuando aplica)
+│   │   │   ├── controllers/ (o [entidad]Controller.js)
+│   │   │   ├── models/      (o [entidad]Model.js)
+│   │   │   ├── routes/      (o [entidad]Routes.js)
+│   │   │   └── services/    (cuando aplica)
 │   ├── services/         # Servicios transversales (Notificaciones, Auth general).
 │   └── app.js            # Montaje principal de Express.
 ├── tests/                # Pruebas automatizadas (Auth, Reclamos, Comunicados, etc.).

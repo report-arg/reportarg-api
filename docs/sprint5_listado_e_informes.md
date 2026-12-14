@@ -99,7 +99,7 @@ El informe permite observar distribución del trabajo, demanda por categoría y 
 
 ### 4.1 Aislamiento por institución
 
-Una institución solo consulta reclamos que le fueron asignados. El identificador se obtiene exclusivamente desde `req.user.id_institucion`, asociado al usuario autenticado; nunca se confía en un `id_institucion` enviado por query, body u otro dato controlado por el cliente. El backend aplica el filtro institucional en bandeja e informes. La consulta también contempla `id_ciudad` obtenido del usuario autenticado, según el contrato implementado. Esto impide cambiar parámetros para consultar datos de otra institución.
+Una institución solo consulta reclamos que le fueron asignados. El identificador se obtiene exclusivamente desde `req.user.id_institucion`, asociado al usuario autenticado; nunca se confía en un `id_institucion` enviado por query, body u otro dato controlado por el cliente. El backend aplica el filtro institucional en bandeja e informes (en bandeja además filtra por `req.user.id_ciudad`; en informes filtra por `id_institucion`, dado que cada institución pertenece a una única ciudad). Esto impide cambiar parámetros para consultar datos de otra institución.
 
 ### 4.2 Contrato unificado de filtros
 

@@ -103,7 +103,7 @@ El rechazo requiere motivo obligatorio y persistido. La institución debe poder 
 
 ### Operaciones y categorías
 
-> **Alcance en `ADMIN-01` (Confirmado):** El modelo de catálogo de **operaciones** y las **solicitudes de ampliación de operaciones/categorías** quedan documentados para una etapa/ticket posterior. En `ADMIN-01` se trabaja con la asignación directa de categorías por institución (`institucion_categorias`) y la designación de institución principal (`es_principal`).
+> **Estado actual (Implementado desde Admin):** La asignación de **operaciones** por institución (`puede_gestionar_reclamos` y `puede_publicar_comunicados`, migración `016_operaciones_institucion.sql` y `PUT /api/admin/instituciones/:id/operaciones`), la asignación de categorías (`institucion_categorias`) y la designación de institución principal (`es_principal`) ya están implementadas y activas desde el panel de Administración. **Queda pendiente desarrollar** que las propias instituciones puedan solicitar agregar o quitar una operación o categoría (hoy solo se implementa la asignación directa desde Admin).
 
 Reglas conceptuales para su implementación futura:
 Las operaciones y las categorías son conceptos diferentes:
@@ -277,10 +277,10 @@ Según el diagnóstico previo: frontend Next.js/React/Tailwind, backend Node.js/
 ## Decisiones ya confirmadas para `ADMIN-01`
 
 1. **Rechazo institucional, ventana de 7 días, reintento y conversión a ciudadano:** La cuenta permanece activa sin permisos operativos durante 7 días tras el rechazo (`status = 'rejected'`, `motivo_rechazo`, `fecha_rechazo`). En la pantalla de estado institucional (`verificada = 0`) se informa el estado (pendiente o rechazado con motivo y alerta de 7 días), permitiendo: (a) corregir datos y reenviar la solicitud sobre la misma fila de `instituciones` (`status = 'pending'`), o (b) convertir la misma cuenta (`id_usuario`) a ciudadano ingresando `nombre` y `apellido` (creando perfil en `ciudadanos` y eliminando/auditando la fila en `instituciones` sin colisión de `email`), además de la opción de cerrar sesión para registrarse con otro correo.
-2. **Operaciones y solicitudes de ampliación:** Quedan documentadas para una etapa posterior fuera de `ADMIN-01`. En `ADMIN-01` se administra la relación institución–categorías (`institucion_categorias`) y la institución principal (`es_principal`).
+2. **Operaciones y solicitudes de ampliación:** La asignación de operaciones (`puede_gestionar_reclamos` y `puede_publicar_comunicados`), categorías (`institucion_categorias`) e institución principal (`es_principal`) ya está implementada desde Admin (`016_operaciones_institucion.sql`). **Queda pendiente desarrollar** que las instituciones puedan solicitar agregar o quitar una operación o categoría (hoy solo está implementada la asignación desde Admin).
 3. **Protección de institución principal ante suspensión:** Se bloquea la suspensión/inhabilitación de una institución mientras sea `es_principal = 1` de una ciudad activa.
 4. **Reasignación automática al suspender una institución no principal:** Sus reclamos abiertos (`Pendiente`, `En revisión`, `En proceso`) pasan automáticamente a la institución principal de esa ciudad con registro en el historial.
-5. **Alcance de `/admin/users`:** Se mantiene el alta de nuevo usuario (`/admin/users/new`), listado con ciudad y reclamos, cambio de rol y suspensión/rehabilitación; se descarta la edición de usuarios existentes (`/admin/users/[id]/edit`).
+5. **Alcance de `/admin/users`:** Se mantiene el alta de nuevo usuario (`/admin/users/new`), listado con ciudad y reclamos, cambio de rol y suspensión/rehabilitación; se descarta la edición de usuarios existentes en frontend (`/admin/users/[id]/edit`), aunque el endpoint backend `PUT /api/admin/usuarios/:id` sigue disponible.
 6. **Creación de reclamos por el administrador y modal de ciudad en Comunidad:** Se elimina `/admin/reclamos/nuevo`. El administrador crea reclamos desde `/ciudadano`, donde al ingresar se le solicita mediante un modal elegir a qué ciudad activa entrar.
 
 ## Decisiones pendientes
@@ -405,7 +405,7 @@ Al trabajar sobre `ADMIN-01`:
     - Exposición en cada reclamo de `ciudadNombre`, `ciudadProvincia`, `institucionVerificada`, `institucionStatus`, `institucionActiva` y flag computado `tieneAnomalia`.
   - **Creación comunitaria para el Administrador y resolución territorial (`POST /api/reclamos`, `GET /api/reclamos/categorias`):**
     - En `reclamoController.crear`: si `req.user.role === ROLES.ADMIN`, toma `id_ciudad = req.body.id_ciudad || req.user.id_ciudad`, permitiéndole registrar reportes directamente en la localidad activa seleccionada.
-    - En `reclamoController.categoriasParaReclamo`: prioriza `req.query.id_ciudad || req.user?.id_ciudad || 1` para resolver en tiempo real la institución responsable o principal de la ciudad activa consultada.
+    - En `reclamoController.categoriasParaReclamo`: prioriza `req.query.id_ciudad || req.user?.id_ciudad` (devuelve `null` si no hay ciudad especificada, sin fallback hardcodeado) para resolver en tiempo real la institución responsable o principal de la ciudad activa consultada.
   - **Cobertura institucional por categoría (`GET /api/admin/categorias`):**
     - En `CategoryModel.getAll`: incorporadas subconsultas `instituciones_especializadas_count` y `ciudades_especializadas_count` para identificar cuántas entidades especializadas activas y verificadas atienden cada categoría.
 - **Frontend (`report-arg`):**
