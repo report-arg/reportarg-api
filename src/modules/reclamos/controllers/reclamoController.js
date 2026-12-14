@@ -156,21 +156,19 @@ const reclamoController = {
         return res.status(404).json({ ok: false, mensaje: 'Reclamo no encontrado' });
       }
 
-      // Restricción de seguridad para reclamos privados (HU-02 Criterios 5, 6 y 7)
-      if (reclamo.visibilidad === 'privado') {
-        const esAutor = Number(req.user.id) === Number(reclamo.id_usuario);
-        const esAdmin = req.user.role === ROLES.ADMIN;
-        const esInstitucionAsignada =
-          req.user.role === ROLES.INSTITUCION &&
-          Boolean(req.user.institucion_verificada) &&
-          Number(req.user.id_institucion) === Number(reclamo.id_institucion);
+      const esAutor = Boolean(req.user?.id && Number(req.user.id) === Number(reclamo.id_usuario));
+      const esAdmin = req.user?.role === ROLES.ADMIN;
+      const esInstitucionAsignada =
+        req.user?.role === ROLES.INSTITUCION &&
+        Boolean(req.user.institucion_verificada) &&
+        Number(req.user.id_institucion) === Number(reclamo.id_institucion);
 
-        if (!esAutor && !esAdmin && !esInstitucionAsignada) {
-          return res.status(403).json({
-            ok: false,
-            mensaje: 'Acceso denegado: Este reclamo es privado y solo puede ser consultado por su autor o la institución responsable.'
-          });
-        }
+      // Restricción de seguridad para reclamos privados (HU-02 Criterios 5, 6 y 7)
+      if (reclamo.visibilidad === 'privado' && !esAutor && !esAdmin && !esInstitucionAsignada) {
+        return res.status(403).json({
+          ok: false,
+          mensaje: 'Acceso denegado: Este reclamo es privado y solo puede ser consultado por su autor o la institución responsable.'
+        });
       }
 
       // Cargar historial inmutable del reclamo (HU-18)
@@ -182,10 +180,14 @@ const reclamoController = {
         isAfectado = await ReclamoModel.isAfectado(id, req.user.id);
       }
 
+      const dataReclamo = (esAutor || esAdmin || esInstitucionAsignada)
+        ? reclamo
+        : (({ autorEmail: _autorEmail, ...resto }) => resto)(reclamo);
+
       res.json({
         ok: true,
         data: {
-          ...reclamo,
+          ...dataReclamo,
           historial,
           actualizaciones,
           isAfectado

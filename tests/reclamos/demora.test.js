@@ -15,8 +15,8 @@ const DIA_MS = 86400000;
 /**
  * Crea un reclamo mock con fecha calculada a partir de diasAtras.
  */
-function reclamoConDias(estado, diasAtras) {
-  const fecha = new Date(Date.now() - diasAtras * DIA_MS).toISOString();
+function reclamoConDias(estado, diasAtras, ahora = Date.now()) {
+  const fecha = new Date(ahora - diasAtras * DIA_MS).toISOString();
   return {
     id_reclamo: 1,
     estado,
@@ -30,7 +30,7 @@ describe('HU-19: Indicador de demora (claimTrackingService)', () => {
 
   test('Pendiente 0 días → NO demorado', () => {
     const ahora = Date.now();
-    const reclamo = reclamoConDias(CLAIM_STATUSES.PENDIENTE, 0);
+    const reclamo = reclamoConDias(CLAIM_STATUSES.PENDIENTE, 0, ahora);
     const resultado = seguimiento(reclamo, ahora);
     expect(resultado.demorado).toBe(false);
     expect(resultado.diasEnEstado).toBe(0);
@@ -59,7 +59,7 @@ describe('HU-19: Indicador de demora (claimTrackingService)', () => {
 
   test('Pendiente 10 días → Demorado', () => {
     const ahora = Date.now();
-    const reclamo = reclamoConDias(CLAIM_STATUSES.PENDIENTE, 10);
+    const reclamo = reclamoConDias(CLAIM_STATUSES.PENDIENTE, 10, ahora);
     const resultado = seguimiento(reclamo, ahora);
     expect(resultado.demorado).toBe(true);
     expect(resultado.diasEnEstado).toBe(10);
@@ -67,7 +67,7 @@ describe('HU-19: Indicador de demora (claimTrackingService)', () => {
 
   test('En revisión 10 días → NO demorado (solo Pendiente se marca)', () => {
     const ahora = Date.now();
-    const reclamo = reclamoConDias(CLAIM_STATUSES.EN_REVISION, 10);
+    const reclamo = reclamoConDias(CLAIM_STATUSES.EN_REVISION, 10, ahora);
     const resultado = seguimiento(reclamo, ahora);
     expect(resultado.demorado).toBe(false);
   });
