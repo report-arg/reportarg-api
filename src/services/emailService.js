@@ -1,19 +1,43 @@
 const nodemailer = require('nodemailer');
 require('dotenv').config();
 
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+const EMAIL_TIMEOUT_MS = 15000;
+
 const parseBoolean = (value, defaultValue = false) => {
   if (typeof value !== 'string') return defaultValue;
   return value.toLowerCase() === 'true';
 };
 
+const parseSender = (fromValue) => {
+  const raw = String(fromValue || process.env.EMAIL_FROM || process.env.EMAIL_USER || '').trim();
+  const match = raw.match(/^(?:"?([^"<]+)"?\s*)?<([^>\s]+@[^>\s]+)>$/);
+  if (match) {
+    return {
+      name: (match[1] || 'ReportARG').trim(),
+      email: match[2].trim(),
+    };
+  }
+  return {
+    name: 'ReportARG',
+    email: raw || 'no-reply@reportarg.app',
+  };
+};
+
 const createTransportConfig = () => {
   const hasSmtpConfig = !!(process.env.SMTP_HOST && process.env.SMTP_PORT);
+  const timeouts = {
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: EMAIL_TIMEOUT_MS,
+  };
 
   if (hasSmtpConfig) {
     return {
       host: process.env.SMTP_HOST,
       port: parseInt(process.env.SMTP_PORT, 10),
       secure: parseBoolean(process.env.SMTP_SECURE, false),
+      ...timeouts,
       auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_PASS,
@@ -24,6 +48,7 @@ const createTransportConfig = () => {
   // Fallback para desarrollo local con Gmail
   return {
     service: 'gmail',
+    ...timeouts,
     auth: {
       user: process.env.EMAIL_USER,
       pass: process.env.EMAIL_PASS,
@@ -33,15 +58,19 @@ const createTransportConfig = () => {
 
 const transporter = nodemailer.createTransport(createTransportConfig());
 
-// Verificar conexión al iniciar (omitido en tests)
+// Verificar conexión al iniciar (omitido en tests y cuando se usa la API HTTP de Brevo)
 if (process.env.NODE_ENV !== 'test') {
-  transporter.verify((err) => {
-    if (err) {
-      console.error('Error conectando al servicio de email:', err.message);
-    } else {
-      console.log('Servicio de email conectado correctamente');
-    }
-  });
+  if (process.env.BREVO_API_KEY) {
+    console.log('Servicio de email configurado vía API HTTP de Brevo');
+  } else {
+    transporter.verify((err) => {
+      if (err) {
+        console.error('Error conectando al servicio de email:', err.message);
+      } else {
+        console.log('Servicio de email conectado correctamente');
+      }
+    });
+  }
 }
 
 const escapeHtml = (value) =>
@@ -52,10 +81,48 @@ const escapeHtml = (value) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+const sendViaBrevoApi = async (mailOptions, apiKey) => {
+  const response = await fetch(BREVO_API_URL, {
+    method: 'POST',
+    headers: {
+      'api-key': apiKey,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      sender: parseSender(mailOptions.from),
+      to: [{ email: mailOptions.to }],
+      subject: mailOptions.subject,
+      htmlContent: mailOptions.html,
+    }),
+    signal: AbortSignal.timeout(EMAIL_TIMEOUT_MS),
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error('[EMAIL] Error en API HTTP de Brevo:', response.status, payload?.message || payload?.code || '');
+    const err = new Error('No se pudo enviar el correo electrónico. Intentá nuevamente en unos instantes.');
+    err.status = 502;
+    throw err;
+  }
+
+  return {
+    messageId: payload?.messageId || null,
+    accepted: [mailOptions.to],
+    rejected: [],
+    response: `Brevo HTTP API ${response.status}`,
+  };
+};
+
 const sendAndLog = async (mailOptions) => {
-  const info = await transporter.sendMail(mailOptions);
+  const brevoApiKey = String(process.env.BREVO_API_KEY || '').trim();
+  const info = brevoApiKey
+    ? await sendViaBrevoApi(mailOptions, brevoApiKey)
+    : await transporter.sendMail(mailOptions);
+
   if (process.env.NODE_ENV !== 'test') {
-    console.log('[EMAIL] Resultado SMTP:', {
+    console.log('[EMAIL] Resultado envío:', {
+      canal: brevoApiKey ? 'brevo_http' : 'smtp',
       to: mailOptions.to,
       subject: mailOptions.subject,
       messageId: info?.messageId,
